@@ -6,6 +6,7 @@ import { phaserBridge } from '../game/phaser/PhaserBridge';
 import {
   EQUIPMENT_SLOT_LABELS,
   EQUIPMENT_SLOTS,
+  findBestEquipmentUpgrades,
   getEquipmentPowerScore,
   getEquipmentUpgradeCost,
   RARITY_META,
@@ -44,6 +45,7 @@ export function CharacterOverlay({
 }: CharacterOverlayProps) {
   const [tab, setTab] = useState<'inventory' | 'skills' | 'stats'>(initialTab);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(hud.inventory[0]?.id ?? null);
+  const [equipBestFeedback, setEquipBestFeedback] = useState<string | null>(null);
   const highlightedNewIdsRef = useRef<Set<string>>(new Set(unseenItemIds));
 
   useEffect(() => {
@@ -51,6 +53,12 @@ export function CharacterOverlay({
       onViewedInventory?.();
     }
   }, [tab, onViewedInventory]);
+
+  useEffect(() => {
+    if (!equipBestFeedback) return;
+    const timer = window.setTimeout(() => setEquipBestFeedback(null), 2800);
+    return () => window.clearTimeout(timer);
+  }, [equipBestFeedback]);
 
   const selectedItem: EquipmentItem | null =
     hud.inventory.find((i) => i.id === selectedItemId) ??
@@ -65,7 +73,23 @@ export function CharacterOverlay({
   const compareEquipped =
     selectedItem && !isSelectedEquipped ? hud.equipped[selectedItem.slot] ?? null : null;
 
+  const bestUpgrades = findBestEquipmentUpgrades(hud.inventory, hud.equipped, hud.level);
+  const totalBestDelta = bestUpgrades.reduce((acc, u) => acc + u.delta, 0);
+
   const ctrl = phaserBridge.getController();
+
+  const handleEquipBest = () => {
+    if (!ctrl || bestUpgrades.length === 0) return;
+    const topUpgrade = bestUpgrades.reduce((best, cur) => (cur.delta > best.delta ? cur : best), bestUpgrades[0]);
+    const equippedCount = ctrl.equipBestItems();
+    if (equippedCount > 0) {
+      setSelectedItemId(topUpgrade.item.id);
+      const itemLabel = equippedCount === 1 ? '1 equipamento equipado' : `${equippedCount} equipamentos equipados`;
+      setEquipBestFeedback(
+        totalBestDelta > 0 ? `${itemLabel} (+${totalBestDelta} Poder)` : itemLabel
+      );
+    }
+  };
 
   return (
     <RpgModalShell
@@ -169,7 +193,33 @@ export function CharacterOverlay({
 
             {/* Backpack Grid */}
             <div className="lg:col-span-4 flex flex-col">
-              <RpgSectionLabel className="mb-2.5">Mochila</RpgSectionLabel>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                <RpgSectionLabel>Mochila</RpgSectionLabel>
+                <RpgButton
+                  variant={bestUpgrades.length > 0 ? 'gold' : 'secondary'}
+                  size="sm"
+                  disabled={bestUpgrades.length === 0}
+                  icon={<AttributesIcon className="w-3.5 h-3.5" />}
+                  onClick={handleEquipBest}
+                  data-testid="equip-best-button"
+                  title={
+                    bestUpgrades.length > 0
+                      ? `Equipar automaticamente ${bestUpgrades.length} melhoria${bestUpgrades.length > 1 ? 's' : ''}${totalBestDelta > 0 ? ` (+${totalBestDelta} Poder)` : ''}`
+                      : 'Você já está usando os melhores equipamentos disponíveis para o seu nível'
+                  }
+                >
+                  {bestUpgrades.length > 0 ? `Equipar Melhor (${bestUpgrades.length})` : 'Equipar Melhor'}
+                </RpgButton>
+              </div>
+              {equipBestFeedback && (
+                <div
+                  role="status"
+                  data-testid="equip-best-feedback"
+                  className="mb-2.5 px-3 py-1.5 bg-[#12261c] border border-[#4ade80]/45 text-[11px] font-mono-num font-semibold text-[#86efac]"
+                >
+                  ◆ {equipBestFeedback}
+                </div>
+              )}
               {hud.inventory.length === 0 ? (
                 <RpgPanel bezel="iron" chamfer="sm" innerClassName="p-6 text-sm text-[#9a9083] leading-relaxed">
                   Nenhum item na mochila. Derrote inimigos, elites, chefes ou abra baús para obter equipamentos.

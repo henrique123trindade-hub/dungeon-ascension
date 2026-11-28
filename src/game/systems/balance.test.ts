@@ -1,27 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applySoftDiminishing,
   calculateAttackDamage,
   COMBO_MIN_HITS,
   COMBO_WINDOW_SEC,
+  computeBossXpValue,
   computeComboMultiplier,
+  computeEffectiveXpMultiplier,
+  computeEnemyXpValue,
+  computeFloorClearXp,
   computePlayerStats,
   createEmptyModifiers,
   createStarterWeapon,
+  findBestEquipmentUpgrades,
   generateDungeonLayout,
   generateEquipmentItem,
   generateLevelUpOptions,
   getEliteChance,
   getEnemyScaling,
+  getEquipmentPowerScore,
   getEquipmentUpgradeCost,
+  getFloorEnemyCount,
   getFloorWavePlan,
   getRarityWeights,
   RARITY_META,
   RARITY_ORDER,
   rollRarity,
+  stackSpecialMultiplier,
   xpForLevel,
 } from './balance';
 import { BALANCE_CONFIG } from '../data/balanceConfig';
+import { ENEMY_LIST } from '../data/enemies';
 import { getClassEvolution } from '../data/classes';
 import { computeActiveSynergies, getSkillEvolutionTier } from '../data/skills';
 import { getBiomeForFloor, getInfiniteModifierForFloor } from '../data/biomes';
@@ -278,5 +288,237 @@ test('combo multiplier escalates across hit streak tiers and stays inactive belo
   assert.equal(computeComboMultiplier(25), 2.0);
   assert.equal(computeComboMultiplier(80), 2.0);
 });
+
+test('XP multiplier diminishing returns stay strictly monotonic, grant full first-card value, and prevent runaway scaling', () => {
+  const xpCfg = BALANCE_CONFIG.multiplierStacking.xpMult;
+  // First XP card grants 100% of its bonus
+  const after1 = stackSpecialMultiplier('xpMult', 1, xpCfg.factor);
+  assert.equal(after1, xpCfg.factor);
+
+  // Subsequent picks yield progressively smaller gains and stay capped
+  const after2 = stackSpecialMultiplier('xpMult', after1, xpCfg.factor);
+  const after3 = stackSpecialMultiplier('xpMult', after2, xpCfg.factor);
+  const after6 = [after3, 0, 0].reduce((acc) => stackSpecialMultiplier('xpMult', acc, xpCfg.factor), after3);
+
+  assert.ok(after2 > after1 && after2 - after1 < after1 - 1, '2nd XP card should have diminishing return');
+  assert.ok(after3 > after2 && after3 - after2 < after2 - after1, '3rd XP card should diminish further');
+  assert.ok(after6 <= xpCfg.cap, `Stacked XP cards (${after6}) must respect cap (${xpCfg.cap})`);
+
+  // Combined effective XP multiplier stays rewarding yet bounded even under extreme stacking
+  const base = computeEffectiveXpMultiplier(0, 1, 0);
+  const oneCard = computeEffectiveXpMultiplier(0.15, 1, 0);
+  const midBuild = computeEffectiveXpMultiplier(0.55, after1, 0);
+  const extremeBuild = computeEffectiveXpMultiplier(3.5, xpCfg.cap, 0);
+  assert.equal(base, 1);
+  assert.ok(oneCard > 1.1 && oneCard <= 1.2);
+  assert.ok(midBuild > oneCard && midBuild < 2.0);
+  assert.ok(extremeBuild > midBuild && extremeBuild <= BALANCE_CONFIG.xp.maxTotalXpMultBase);
+});
+
+test('combat multiplier stacking and soft diminishing returns preserve early stats while curbing late-game power snowball', () => {
+  // Below linear threshold, applySoftDiminishing is an exact identity (early game preserved)
+  assert.equal(applySoftDiminishing(0.4, 0.8, 0.5), 0.4);
+  assert.equal(applySoftDiminishing(0.8, 0.8, 0.5), 0.8);
+  assert.ok(applySoftDiminishing(2.8, 0.8, 0.5) < 2.8);
+  assert.ok(applySoftDiminishing(2.8, 0.8, 0.5) > 1.7);
+
+  // Special combat multipliers respect diminishing returns and caps
+  const dmgCfg = BALANCE_CONFIG.multiplierStacking.damageMult;
+  const d1 = stackSpecialMultiplier('damageMult', 1, dmgCfg.minorFactor);
+  const d2 = stackSpecialMultiplier('damageMult', d1, dmgCfg.majorFactor);
+  const d5 = stackSpecialMultiplier('damageMult', stackSpecialMultiplier('damageMult', stackSpecialMultiplier('damageMult', d2, dmgCfg.majorFactor), dmgCfg.majorFactor), dmgCfg.majorFactor);
+  assert.equal(d1, dmgCfg.minorFactor);
+  assert.ok(d2 > d1 && d2 < d1 * dmgCfg.majorFactor);
+  assert.ok(d5 <= dmgCfg.cap);
+
+  // Extreme stacked build respects hard caps on attackSpeed, critDamage, projectiles, piercing, and bossDamageMult
+  const extreme = computePlayerStats({
+    classId: 'warrior',
+    level: 80,
+    mods: {
+      ...createEmptyModifiers(),
+      damagePct: 6.0,
+      attackSpeedPct: 5.0,
+      critDamage: 4.5,
+      extraProjectiles: 20,
+      piercing: 20,
+      damageMult: 9.0,
+      attackSpeedMult: 9.0,
+      bossDamageMult: 9.0,
+      xpGainPct: 4.0,
+      xpMult: 9.0,
+    },
+    equipped: { weapon: generateEquipmentItem({ floor: 80, luck: 100, slot: 'weapon', minRarity: 'legendary', rng: () => 0.5 }) },
+    permanent: createDefaultPermanentUpgrades(),
+    ascensionLevel: 0,
+    activeSynergies: [],
+    skills: {},
+  });
+
+  assert.ok(extreme.attackSpeed <= BALANCE_CONFIG.player.maxAttackSpeed);
+  assert.ok(extreme.critDamage <= BALANCE_CONFIG.player.maxCritDamage);
+  assert.ok(extreme.projectiles <= BALANCE_CONFIG.player.maxProjectiles);
+  assert.ok(extreme.piercing <= BALANCE_CONFIG.player.maxPiercing);
+  assert.equal(extreme.damageMult, BALANCE_CONFIG.multiplierStacking.damageMult.cap);
+  assert.equal(extreme.attackSpeedMult, BALANCE_CONFIG.multiplierStacking.attackSpeedMult.cap);
+  assert.equal(extreme.bossDamageMult, BALANCE_CONFIG.multiplierStacking.bossDamageMult.cap);
+  assert.ok(extreme.xpMultiplier <= BALANCE_CONFIG.xp.maxTotalXpMultBase);
+});
+
+test('monster XP crowd attenuation and 100-floor progression preserve early game while eliminating mid/late level spam', () => {
+  // Floor 1 scaling preserves early game (crowd factor = 1.0, attack cadence = 1.0)
+  const s1 = getEnemyScaling(1, 0);
+  const s10 = getEnemyScaling(10, 0);
+  const s30 = getEnemyScaling(30, 0);
+  const s60 = getEnemyScaling(60, 0);
+  assert.equal(s1.attackCadenceScale, 1);
+  assert.equal(s10.attackCadenceScale, 1);
+  assert.ok(s30.attackCadenceScale > 1.1 && s60.attackCadenceScale > s30.attackCadenceScale);
+  assert.ok(s60.attackCadenceScale <= BALANCE_CONFIG.enemies.cadenceCap);
+
+  // Per-enemy XP grows much more conservatively than gold rewardScale as enemy count rises
+  assert.ok(s30.xpScale < s30.rewardScale * 0.75, 'Crowd-attenuated xpScale should stay well below gold rewardScale');
+
+  // Simulate normal run vs heavy XP build across Floors 1-50
+  const runSim = (getXpMult: (floor: number) => number) => {
+    let lv = 1;
+    let xp = 0;
+    const snapshots: Record<number, { lv: number; gainedLvs: number }> = {};
+    for (let f = 1; f <= 50; f++) {
+      let baseXp = 0;
+      if (isBossFloor(f)) {
+        const b = getBossForFloor(f)!;
+        baseXp = computeBossXpValue(f, 0, b.isMegaBoss);
+      } else {
+        const cnt = getFloorEnemyCount(f, false);
+        const elig = ENEMY_LIST.filter((e) => e.minFloor <= f);
+        const avgBase = elig.reduce((a, e) => a + e.xpValue, 0) / elig.length;
+        const eliteCh = getEliteChance(f);
+        const normalXp = computeEnemyXpValue(avgBase, f, 0, false, 1);
+        const eliteXp = computeEnemyXpValue(avgBase, f, 0, true, 1);
+        baseXp = Math.round(cnt * (normalXp * (1 - eliteCh) + eliteXp * eliteCh));
+      }
+      baseXp += computeFloorClearXp(f);
+      xp += Math.round(baseXp * getXpMult(f));
+      let gainedLvs = 0;
+      while (xp >= xpForLevel(lv)) {
+        xp -= xpForLevel(lv);
+        lv++;
+        gainedLvs++;
+      }
+      snapshots[f] = { lv, gainedLvs };
+    }
+    return snapshots;
+  };
+
+  const normal = runSim(() => 1.0);
+  const heavyXp = runSim((f) =>
+    f < 4
+      ? computeEffectiveXpMultiplier(0.2, 1, 0)
+      : f < 12
+        ? computeEffectiveXpMultiplier(0.7, 1.45, 0)
+        : computeEffectiveXpMultiplier(1.8, 2.0, 0)
+  );
+
+  // Early game (Floor 1-3) stays snappy & welcoming
+  assert.ok(normal[1].lv >= 2 && normal[1].lv <= 3, `Floor 1 should reach Lv 2-3 (got ${normal[1].lv})`);
+  assert.ok(normal[3].lv >= 5 && normal[3].lv <= 6, `Floor 3 should reach Lv 5-6 (got ${normal[3].lv})`);
+
+  // Floor 10 aligns cleanly with Goblin King milestone
+  assert.ok(normal[10].lv >= 11 && normal[10].lv <= 15, `Floor 10 normal level (${normal[10].lv}) should fit milestone band`);
+
+  // Mid/late floors never spam 3+ level-ups in a single room even with heavy XP stacking
+  for (let f = 12; f <= 50; f++) {
+    assert.ok(
+      heavyXp[f].gainedLvs <= 2,
+      `Heavy XP build on Floor ${f} gained ${heavyXp[f].gainedLvs} levels in one room (expected <= 2)`
+    );
+  }
+
+  // Heavy XP build still meaningfully outlevels normal build without breaking progression
+  assert.ok(heavyXp[25].lv > normal[25].lv + 3 && heavyXp[25].lv <= 40);
+  assert.ok(normal[50].lv >= 40 && normal[50].lv <= 52, `Floor 50 normal level (${normal[50].lv}) should align near Lv 50 evolution`);
+  assert.ok(heavyXp[50].lv > normal[50].lv && heavyXp[50].lv <= 65);
+});
+
+test('findBestEquipmentUpgrades selects strictly stronger eligible items per slot and respects level requirements', () => {
+  const starterWeapon = createStarterWeapon('warrior');
+  const weakWeapon = {
+    ...starterWeapon,
+    id: 'weak_weapon',
+    name: 'Espada Enferrujada',
+    stats: { damage: 2 },
+  };
+  const strongWeapon = {
+    ...starterWeapon,
+    id: 'strong_weapon',
+    name: 'Lâmina Rúnica',
+    rarity: 'rare' as const,
+    requiredLevel: 3,
+    stats: { damage: 14, critChance: 0.06 },
+  };
+  const lockedMythicWeapon = {
+    ...starterWeapon,
+    id: 'locked_mythic_weapon',
+    name: 'Espada do Fim',
+    rarity: 'mythic' as const,
+    requiredLevel: 20,
+    stats: { damage: 120, critChance: 0.2 },
+  };
+  const armorLow = {
+    id: 'armor_low',
+    name: 'Peitoral de Couro',
+    slot: 'armor' as const,
+    rarity: 'common' as const,
+    requiredLevel: 1,
+    upgradeLevel: 0,
+    stats: { maxHp: 20, armor: 4 },
+    sellValue: 15,
+  };
+  const armorHigh = {
+    id: 'armor_high',
+    name: 'Armadura de Obsidiana',
+    slot: 'armor' as const,
+    rarity: 'epic' as const,
+    requiredLevel: 4,
+    upgradeLevel: 1,
+    stats: { maxHp: 60, armor: 14 },
+    sellValue: 45,
+  };
+
+  // Level 5: should upgrade weapon -> strongWeapon (ignoring lockedMythicWeapon & weakWeapon) and fill empty armor -> armorHigh
+  const upgradesLv5 = findBestEquipmentUpgrades(
+    [weakWeapon, strongWeapon, lockedMythicWeapon, armorLow, armorHigh],
+    { weapon: starterWeapon },
+    5
+  );
+  assert.equal(upgradesLv5.length, 2);
+  const weaponUpg = upgradesLv5.find((u) => u.slot === 'weapon');
+  const armorUpg = upgradesLv5.find((u) => u.slot === 'armor');
+  assert.equal(weaponUpg?.item.id, 'strong_weapon');
+  assert.equal(armorUpg?.item.id, 'armor_high');
+  assert.ok((weaponUpg?.delta ?? 0) > 0);
+  assert.equal(armorUpg?.currentScore, 0);
+  assert.equal(armorUpg?.newScore, getEquipmentPowerScore(armorHigh));
+
+  // Level 2: strongWeapon (req 3) and armorHigh (req 4) are locked, so only armorLow qualifies for empty slot
+  const upgradesLv2 = findBestEquipmentUpgrades(
+    [weakWeapon, strongWeapon, lockedMythicWeapon, armorLow, armorHigh],
+    { weapon: starterWeapon },
+    2
+  );
+  assert.equal(upgradesLv2.length, 1);
+  assert.equal(upgradesLv2[0].slot, 'armor');
+  assert.equal(upgradesLv2[0].item.id, 'armor_low');
+
+  // Once best items are already equipped, returns empty array (button disabled)
+  const noUpgrades = findBestEquipmentUpgrades(
+    [starterWeapon, weakWeapon, armorLow, lockedMythicWeapon],
+    { weapon: strongWeapon, armor: armorHigh },
+    5
+  );
+  assert.equal(noUpgrades.length, 0);
+});
+
 
 

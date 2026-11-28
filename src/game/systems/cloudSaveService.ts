@@ -875,14 +875,35 @@ export async function syncCloudSave(
             ).length
           : 0;
 
+        const numericCounterKeys = [
+          'saveVersion',
+          'totalCrystalsEarned',
+          'bestFloor',
+          'bestLevel',
+          'totalKills',
+          'totalBossKills',
+          'totalRuns',
+          'totalPlayTimeSec',
+          'ascensionLevel',
+        ] as const;
+        const remoteBadTypes = numericCounterKeys
+          .filter((k) => k in rawRemote && typeof rawRemote[k] !== 'number')
+          .map((k) => `${k}:${typeof rawRemote[k]}`);
+        const affectedKeys = Array.from(
+          new Set([...Object.keys(rawRemote), ...Object.keys(payload)])
+        ).filter((k) => k !== 'uid' && k !== 'updatedAt');
+
         lastAttemptDiag = {
           isReset: false,
           existingKeyCount: Object.keys(rawRemote).length,
           incomingKeyCount: Object.keys(payload).length,
           extraRemoteKeys,
+          remoteBadTypes,
+          affectedKeyCount: affectedKeys.length,
           existingUidMatches: rawRemote.uid === uid,
           existingVersion: rawRemote.saveVersion ?? null,
           incomingVersion: payload.saveVersion,
+          selectedClass: payload.selectedClass,
           missingExistingRedeemed,
           missingExistingSecrets,
           recordsCount: payload.records.length,

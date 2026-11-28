@@ -52,15 +52,11 @@ service cloud.firestore {
     }
 
     function isValidInt(v, minVal, maxVal) {
-      return v is int && v >= minVal && v <= maxVal;
+      return (v is int || v is float) && v >= minVal && v <= maxVal;
     }
 
     function isValidNum(v, minVal, maxVal) {
       return (v is int || v is float) && v >= minVal && v <= maxVal;
-    }
-
-    function isNumber(v) {
-      return v is int || v is float;
     }
 
     function isValidStringList(arr, maxLen) {
@@ -72,21 +68,18 @@ service cloud.firestore {
     function isValidIntList(arr, maxLen) {
       return arr is list
         && arr.size() <= maxLen
-        && (arr.size() == 0 || isValidNum(arr[0], 0, 100));
+        && (arr.size() == 0 || isValidInt(arr[0], 0, 100));
     }
 
     function isValidNarrativeProgress(n) {
+      let req = [
+        'introSeen', 'discoveredChapters', 'reachedBiomes', 'collectedFragments',
+        'discoveredBosses', 'defeatedBosses', 'unlockedCinematics',
+        'unlockedRevelations', 'triggeredWhispers', 'infiniteAscensionUnlocked'
+      ];
       return n is map
-        && n.keys().hasAll([
-          'introSeen', 'discoveredChapters', 'reachedBiomes', 'collectedFragments',
-          'discoveredBosses', 'defeatedBosses', 'unlockedCinematics',
-          'unlockedRevelations', 'triggeredWhispers', 'infiniteAscensionUnlocked'
-        ])
-        && n.keys().hasOnly([
-          'introSeen', 'discoveredChapters', 'reachedBiomes', 'collectedFragments',
-          'discoveredBosses', 'defeatedBosses', 'unlockedCinematics',
-          'unlockedRevelations', 'triggeredWhispers', 'infiniteAscensionUnlocked'
-        ])
+        && n.keys().hasAll(req)
+        && n.keys().hasOnly(req)
         && n.introSeen is bool
         && isValidIntList(n.discoveredChapters, 10)
         && isValidIntList(n.reachedBiomes, 10)
@@ -100,36 +93,37 @@ service cloud.firestore {
     }
 
     function isValidPermanentUpgrades(u) {
+      let req = [
+        'startingDamage', 'startingHp', 'luck', 'xpGain', 'goldGain', 'resistance', 'rareLootChance'
+      ];
       return u is map
-        && u.keys().hasAll([
-          'startingDamage', 'startingHp', 'luck', 'xpGain', 'goldGain', 'resistance', 'rareLootChance'
-        ])
-        && u.keys().hasOnly([
-          'startingDamage', 'startingHp', 'luck', 'xpGain', 'goldGain', 'resistance', 'rareLootChance'
-        ])
-        && isValidNum(u.startingDamage, 0, 25)
-        && isValidNum(u.startingHp, 0, 25)
-        && isValidNum(u.luck, 0, 20)
-        && isValidNum(u.xpGain, 0, 20)
-        && isValidNum(u.goldGain, 0, 20)
-        && isValidNum(u.resistance, 0, 20)
-        && isValidNum(u.rareLootChance, 0, 15);
+        && u.keys().hasAll(req)
+        && u.keys().hasOnly(req)
+        && isValidInt(u.startingDamage, 0, 25)
+        && isValidInt(u.startingHp, 0, 25)
+        && isValidInt(u.luck, 0, 20)
+        && isValidInt(u.xpGain, 0, 20)
+        && isValidInt(u.goldGain, 0, 20)
+        && isValidInt(u.resistance, 0, 20)
+        && isValidInt(u.rareLootChance, 0, 15);
     }
 
     function isValidSettings(s) {
+      let req = [
+        'masterVolume', 'sfxVolume', 'muted', 'graphicsQuality',
+        'screenShake', 'damageNumbers', 'mobileControls',
+        'autoAttack', 'showAttackRange', 'defaultCastMode',
+        'dashCastMode', 'skillCastModes'
+      ];
+      let allowed = [
+        'masterVolume', 'sfxVolume', 'muted', 'graphicsQuality',
+        'screenShake', 'damageNumbers', 'mobileControls',
+        'autoAttack', 'showAttackRange', 'defaultCastMode',
+        'dashCastMode', 'skillCastModes', 'skipRepeatedTransitions'
+      ];
       return s is map
-        && s.keys().hasAll([
-          'masterVolume', 'sfxVolume', 'muted', 'graphicsQuality',
-          'screenShake', 'damageNumbers', 'mobileControls',
-          'autoAttack', 'showAttackRange', 'defaultCastMode',
-          'dashCastMode', 'skillCastModes'
-        ])
-        && s.keys().hasOnly([
-          'masterVolume', 'sfxVolume', 'muted', 'graphicsQuality',
-          'screenShake', 'damageNumbers', 'mobileControls',
-          'autoAttack', 'showAttackRange', 'defaultCastMode',
-          'dashCastMode', 'skillCastModes', 'skipRepeatedTransitions'
-        ])
+        && s.keys().hasAll(req)
+        && s.keys().hasOnly(allowed)
         && isValidNum(s.masterVolume, 0, 1)
         && isValidNum(s.sfxVolume, 0, 1)
         && s.muted is bool
@@ -146,21 +140,49 @@ service cloud.firestore {
         && (!('skipRepeatedTransitions' in s) || s.skipRepeatedTransitions is bool);
     }
 
+    function saveUpdateAllowedKeys() {
+      return [
+        'saveVersion', 'schemaVersion', 'crystals', 'totalCrystalsEarned', 'ascensionLevel',
+        'selectedClass', 'permanentUpgrades', 'bestFloor', 'bestLevel',
+        'totalKills', 'totalBossKills', 'totalRuns', 'totalPlayTimeSec',
+        'bestiaryKills', 'discoveredSynergies', 'unlockedAchievements',
+        'claimedAchievements', 'redeemedCodes', 'unlockedSecretClasses',
+        'records', 'settings', 'narrative', 'updatedAt', 'version'
+      ];
+    }
+
+    function isValidSaveProgressionCounters(inc, prev) {
+      return (!('totalCrystalsEarned' in prev) || !(prev.totalCrystalsEarned is int || prev.totalCrystalsEarned is float) || inc.totalCrystalsEarned >= prev.totalCrystalsEarned)
+        && (!('bestFloor' in prev) || !(prev.bestFloor is int || prev.bestFloor is float) || inc.bestFloor >= prev.bestFloor)
+        && (!('bestLevel' in prev) || !(prev.bestLevel is int || prev.bestLevel is float) || inc.bestLevel >= prev.bestLevel)
+        && (!('totalKills' in prev) || !(prev.totalKills is int || prev.totalKills is float) || inc.totalKills >= prev.totalKills)
+        && (!('totalBossKills' in prev) || !(prev.totalBossKills is int || prev.totalBossKills is float) || inc.totalBossKills >= prev.totalBossKills)
+        && (!('totalRuns' in prev) || !(prev.totalRuns is int || prev.totalRuns is float) || inc.totalRuns >= prev.totalRuns)
+        && (!('totalPlayTimeSec' in prev) || !(prev.totalPlayTimeSec is int || prev.totalPlayTimeSec is float) || inc.totalPlayTimeSec >= prev.totalPlayTimeSec)
+        && (!('ascensionLevel' in prev) || !(prev.ascensionLevel is int || prev.ascensionLevel is float) || inc.ascensionLevel >= prev.ascensionLevel);
+    }
+
+    function isValidProfileCareerCounters(inc, prev) {
+      return (!('bestFloor' in prev) || !(prev.bestFloor is int || prev.bestFloor is float) || inc.bestFloor >= prev.bestFloor)
+        && (!('bestLevel' in prev) || !(prev.bestLevel is int || prev.bestLevel is float) || inc.bestLevel >= prev.bestLevel)
+        && (!('totalKills' in prev) || !(prev.totalKills is int || prev.totalKills is float) || inc.totalKills >= prev.totalKills)
+        && (!('totalBossKills' in prev) || !(prev.totalBossKills is int || prev.totalBossKills is float) || inc.totalBossKills >= prev.totalBossKills)
+        && (!('totalRuns' in prev) || !(prev.totalRuns is int || prev.totalRuns is float) || inc.totalRuns >= prev.totalRuns)
+        && (!('totalPlayTimeSec' in prev) || !(prev.totalPlayTimeSec is int || prev.totalPlayTimeSec is float) || inc.totalPlayTimeSec >= prev.totalPlayTimeSec)
+        && (!('ascensionLevel' in prev) || !(prev.ascensionLevel is int || prev.ascensionLevel is float) || inc.ascensionLevel >= prev.ascensionLevel);
+    }
+
     // --- Entity Validation Blueprints (Pillar 2: Anti-Update-Gap) ---
 
     function isValidPlayerProfile(data, uid) {
-      return data.keys().hasAll([
-          'uid', 'username', 'usernameLower', 'avatarId', 'equippedTitle',
-          'favoriteClass', 'publicProfile', 'bestFloor', 'bestLevel',
-          'totalKills', 'totalBossKills', 'totalRuns', 'totalPlayTimeSec',
-          'ascensionLevel', 'achievementsCount', 'createdAt', 'updatedAt', 'lastLoginAt'
-        ])
-        && data.keys().hasOnly([
-          'uid', 'username', 'usernameLower', 'avatarId', 'equippedTitle',
-          'favoriteClass', 'publicProfile', 'bestFloor', 'bestLevel',
-          'totalKills', 'totalBossKills', 'totalRuns', 'totalPlayTimeSec',
-          'ascensionLevel', 'achievementsCount', 'createdAt', 'updatedAt', 'lastLoginAt'
-        ])
+      let req = [
+        'uid', 'username', 'usernameLower', 'avatarId', 'equippedTitle',
+        'favoriteClass', 'publicProfile', 'bestFloor', 'bestLevel',
+        'totalKills', 'totalBossKills', 'totalRuns', 'totalPlayTimeSec',
+        'ascensionLevel', 'achievementsCount', 'createdAt', 'updatedAt', 'lastLoginAt'
+      ];
+      return data.keys().hasAll(req)
+        && data.keys().hasOnly(req)
         && data.uid == uid
         && data.uid == request.auth.uid
         && isValidUsernameDisplay(data.username)
@@ -184,14 +206,12 @@ service cloud.firestore {
     }
 
     function isValidPlayerAccountPrivate(data, uid) {
-      return data.keys().hasAll([
-          'uid', 'email', 'authProvider', 'role', 'localMigrated',
-          'createdAt', 'updatedAt', 'lastLoginAt'
-        ])
-        && data.keys().hasOnly([
-          'uid', 'email', 'authProvider', 'role', 'localMigrated',
-          'createdAt', 'updatedAt', 'lastLoginAt'
-        ])
+      let req = [
+        'uid', 'email', 'authProvider', 'role', 'localMigrated',
+        'createdAt', 'updatedAt', 'lastLoginAt'
+      ];
+      return data.keys().hasAll(req)
+        && data.keys().hasOnly(req)
         && data.uid == uid
         && data.uid == request.auth.uid
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
@@ -204,37 +224,39 @@ service cloud.firestore {
     }
 
     function isValidPlayerCloudSave(data, uid) {
-      return data.keys().hasAll([
-          'uid', 'saveVersion', 'schemaVersion', 'crystals', 'totalCrystalsEarned',
-          'ascensionLevel', 'selectedClass', 'permanentUpgrades', 'bestFloor',
-          'bestLevel', 'totalKills', 'totalBossKills', 'totalRuns', 'totalPlayTimeSec',
-          'bestiaryKills', 'discoveredSynergies', 'unlockedAchievements',
-          'claimedAchievements', 'redeemedCodes', 'unlockedSecretClasses',
-          'records', 'settings', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'uid', 'saveVersion', 'schemaVersion', 'crystals', 'totalCrystalsEarned',
-          'ascensionLevel', 'selectedClass', 'permanentUpgrades', 'bestFloor',
-          'bestLevel', 'totalKills', 'totalBossKills', 'totalRuns', 'totalPlayTimeSec',
-          'bestiaryKills', 'discoveredSynergies', 'unlockedAchievements',
-          'claimedAchievements', 'redeemedCodes', 'unlockedSecretClasses',
-          'records', 'settings', 'narrative', 'updatedAt'
-        ])
+      let req = [
+        'uid', 'saveVersion', 'schemaVersion', 'crystals', 'totalCrystalsEarned',
+        'ascensionLevel', 'selectedClass', 'permanentUpgrades', 'bestFloor',
+        'bestLevel', 'totalKills', 'totalBossKills', 'totalRuns', 'totalPlayTimeSec',
+        'bestiaryKills', 'discoveredSynergies', 'unlockedAchievements',
+        'claimedAchievements', 'redeemedCodes', 'unlockedSecretClasses',
+        'records', 'settings', 'updatedAt'
+      ];
+      let allowed = [
+        'uid', 'saveVersion', 'schemaVersion', 'crystals', 'totalCrystalsEarned',
+        'ascensionLevel', 'selectedClass', 'permanentUpgrades', 'bestFloor',
+        'bestLevel', 'totalKills', 'totalBossKills', 'totalRuns', 'totalPlayTimeSec',
+        'bestiaryKills', 'discoveredSynergies', 'unlockedAchievements',
+        'claimedAchievements', 'redeemedCodes', 'unlockedSecretClasses',
+        'records', 'settings', 'narrative', 'updatedAt'
+      ];
+      return data.keys().hasAll(req)
+        && data.keys().hasOnly(allowed)
         && data.uid == uid
         && data.uid == request.auth.uid
-        && isValidNum(data.saveVersion, 1, 10000000)
+        && isValidInt(data.saveVersion, 1, 10000000)
         && data.schemaVersion == 1
-        && isValidNum(data.crystals, 0, 10000000)
-        && isValidNum(data.totalCrystalsEarned, 0, 50000000)
-        && isValidNum(data.ascensionLevel, 0, 1000)
+        && isValidInt(data.crystals, 0, 10000000)
+        && isValidInt(data.totalCrystalsEarned, 0, 50000000)
+        && isValidInt(data.ascensionLevel, 0, 1000)
         && isValidClassId(data.selectedClass)
         && isValidPermanentUpgrades(data.permanentUpgrades)
-        && isValidNum(data.bestFloor, 0, 9999)
-        && isValidNum(data.bestLevel, 1, 9999)
-        && isValidNum(data.totalKills, 0, 100000000)
-        && isValidNum(data.totalBossKills, 0, 10000000)
-        && isValidNum(data.totalRuns, 0, 1000000)
-        && isValidNum(data.totalPlayTimeSec, 0, 1000000000)
+        && isValidInt(data.bestFloor, 0, 9999)
+        && isValidInt(data.bestLevel, 1, 9999)
+        && isValidInt(data.totalKills, 0, 100000000)
+        && isValidInt(data.totalBossKills, 0, 10000000)
+        && isValidInt(data.totalRuns, 0, 1000000)
+        && isValidInt(data.totalPlayTimeSec, 0, 1000000000)
         && data.bestiaryKills is map && data.bestiaryKills.size() <= 64
         && isValidStringList(data.discoveredSynergies, 16)
         && isValidStringList(data.unlockedAchievements, 64)
@@ -248,8 +270,9 @@ service cloud.firestore {
     }
 
     function isValidCodeRedemption(data, uid, codeId) {
-      return data.keys().hasAll(['uid', 'codeId', 'rewardType', 'rewardValue', 'redeemedAt'])
-        && data.keys().hasOnly(['uid', 'codeId', 'rewardType', 'rewardValue', 'redeemedAt'])
+      let req = ['uid', 'codeId', 'rewardType', 'rewardValue', 'redeemedAt'];
+      return data.keys().hasAll(req)
+        && data.keys().hasOnly(req)
         && data.uid == uid
         && data.uid == request.auth.uid
         && data.codeId == codeId
@@ -261,14 +284,12 @@ service cloud.firestore {
     }
 
     function isValidRunHistoryEntry(data, uid) {
-      return data.keys().hasAll([
-          'uid', 'classId', 'floor', 'level', 'kills', 'bossesKilled',
-          'durationSec', 'crystalsEarned', 'ascensionLevel', 'seasonId', 'createdAt'
-        ])
-        && data.keys().hasOnly([
-          'uid', 'classId', 'floor', 'level', 'kills', 'bossesKilled',
-          'durationSec', 'crystalsEarned', 'ascensionLevel', 'seasonId', 'createdAt'
-        ])
+      let req = [
+        'uid', 'classId', 'floor', 'level', 'kills', 'bossesKilled',
+        'durationSec', 'crystalsEarned', 'ascensionLevel', 'seasonId', 'createdAt'
+      ];
+      return data.keys().hasAll(req)
+        && data.keys().hasOnly(req)
         && data.uid == uid
         && data.uid == request.auth.uid
         && isValidClassId(data.classId)
@@ -284,8 +305,9 @@ service cloud.firestore {
     }
 
     function isValidUsernameDoc(data, usernameLower) {
-      return data.keys().hasAll(['uid', 'username', 'createdAt'])
-        && data.keys().hasOnly(['uid', 'username', 'createdAt'])
+      let req = ['uid', 'username', 'createdAt'];
+      return data.keys().hasAll(req)
+        && data.keys().hasOnly(req)
         && data.uid == request.auth.uid
         && isValidUsernameDisplay(data.username)
         && data.username.lower() == usernameLower
@@ -350,13 +372,8 @@ service cloud.firestore {
               'achievementsCount', 'favoriteClass', 'updatedAt', 'lastLoginAt'
             ])
             && (incoming().lastLoginAt == existing().lastLoginAt || incoming().lastLoginAt == request.time)
-            && (!('bestFloor' in existing()) || !isNumber(existing().bestFloor) || incoming().bestFloor >= existing().bestFloor)
-            && (!('bestLevel' in existing()) || !isNumber(existing().bestLevel) || incoming().bestLevel >= existing().bestLevel)
-            && (!('totalKills' in existing()) || !isNumber(existing().totalKills) || incoming().totalKills >= existing().totalKills)
-            && (!('totalBossKills' in existing()) || !isNumber(existing().totalBossKills) || incoming().totalBossKills >= existing().totalBossKills)
-            && (!('totalRuns' in existing()) || !isNumber(existing().totalRuns) || incoming().totalRuns >= existing().totalRuns)
-            && (!('totalPlayTimeSec' in existing()) || !isNumber(existing().totalPlayTimeSec) || incoming().totalPlayTimeSec >= existing().totalPlayTimeSec)
-            && (!('ascensionLevel' in existing()) || !isNumber(existing().ascensionLevel) || incoming().ascensionLevel >= existing().ascensionLevel)
+            && (!('bestFloor' in existing()) || !(existing().bestFloor is int || existing().bestFloor is float) || incoming().bestFloor >= existing().bestFloor)
+            && isValidProfileCareerCounters(incoming(), existing())
           )
           ||
           // Action 3: Explicit player-initiated progress reset
@@ -419,7 +436,7 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Versioned Cloud Save (Strictly Owner-Only, Anti-Overwrite + Anti-Rollback)
+      // Versioned Cloud Save (Strictly Owner-Only, Anti-Overwrite + Anti-Rollback, Optimized Expression Budget)
       match /private/save {
         allow get: if isValidId(uid) && isOwner(uid);
         allow list: if false;
@@ -433,45 +450,24 @@ service cloud.firestore {
         allow update: if isVerifiedOwner(uid)
           && isValidId(uid)
           && isValidPlayerCloudSave(incoming(), uid)
-          && (!('uid' in existing()) || !(existing().uid is string) || incoming().uid == existing().uid)
-          && (!('saveVersion' in existing()) || !isNumber(existing().saveVersion) || existing().saveVersion > 10000000 || incoming().saveVersion >= existing().saveVersion)
+          && (!('uid' in existing()) || incoming().uid == existing().uid)
+          && (!('saveVersion' in existing()) || !(existing().saveVersion is int || existing().saveVersion is float) || incoming().saveVersion >= existing().saveVersion)
           && incoming().updatedAt == request.time
           && (
             // Action 1: Normal progression sync & settings/upgrades/codes/narrative save
             (
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'saveVersion', 'schemaVersion', 'crystals', 'totalCrystalsEarned', 'ascensionLevel',
-                'selectedClass', 'permanentUpgrades', 'bestFloor', 'bestLevel',
-                'totalKills', 'totalBossKills', 'totalRuns', 'totalPlayTimeSec',
-                'bestiaryKills', 'discoveredSynergies', 'unlockedAchievements',
-                'claimedAchievements', 'redeemedCodes', 'unlockedSecretClasses',
-                'records', 'settings', 'narrative', 'updatedAt', 'version'
-              ])
-              && (!('totalCrystalsEarned' in existing()) || !isNumber(existing().totalCrystalsEarned) || existing().totalCrystalsEarned > 50000000 || incoming().totalCrystalsEarned >= existing().totalCrystalsEarned)
-              && (!('bestFloor' in existing()) || !isNumber(existing().bestFloor) || existing().bestFloor > 9999 || incoming().bestFloor >= existing().bestFloor)
-              && (!('bestLevel' in existing()) || !isNumber(existing().bestLevel) || existing().bestLevel > 9999 || incoming().bestLevel >= existing().bestLevel)
-              && (!('totalKills' in existing()) || !isNumber(existing().totalKills) || existing().totalKills > 100000000 || incoming().totalKills >= existing().totalKills)
-              && (!('totalBossKills' in existing()) || !isNumber(existing().totalBossKills) || existing().totalBossKills > 10000000 || incoming().totalBossKills >= existing().totalBossKills)
-              && (!('totalRuns' in existing()) || !isNumber(existing().totalRuns) || existing().totalRuns > 1000000 || incoming().totalRuns >= existing().totalRuns)
-              && (!('totalPlayTimeSec' in existing()) || !isNumber(existing().totalPlayTimeSec) || existing().totalPlayTimeSec > 1000000000 || incoming().totalPlayTimeSec >= existing().totalPlayTimeSec)
-              && (!('ascensionLevel' in existing()) || !isNumber(existing().ascensionLevel) || existing().ascensionLevel > 1000 || incoming().ascensionLevel >= existing().ascensionLevel)
-              && (!('redeemedCodes' in existing()) || !(existing().redeemedCodes is list) || existing().redeemedCodes.size() == 0 || existing().redeemedCodes.size() > 64 || incoming().redeemedCodes.hasAll(existing().redeemedCodes))
-              && (!('unlockedSecretClasses' in existing()) || !(existing().unlockedSecretClasses is list) || existing().unlockedSecretClasses.size() == 0 || existing().unlockedSecretClasses.size() > 16 || incoming().unlockedSecretClasses.hasAll(existing().unlockedSecretClasses))
+              incoming().diff(existing()).affectedKeys().hasOnly(saveUpdateAllowedKeys())
+              && isValidSaveProgressionCounters(incoming(), existing())
+              && (!('redeemedCodes' in existing()) || !(existing().redeemedCodes is list) || existing().redeemedCodes.size() == 0 || incoming().redeemedCodes.hasAll(existing().redeemedCodes))
+              && (!('unlockedSecretClasses' in existing()) || !(existing().unlockedSecretClasses is list) || existing().unlockedSecretClasses.size() == 0 || incoming().unlockedSecretClasses.hasAll(existing().unlockedSecretClasses))
             )
             ||
             // Action 2: Explicit player-initiated save reset (resets progression while preserving permanent secret classes & incrementing saveVersion)
             (
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'saveVersion', 'schemaVersion', 'crystals', 'totalCrystalsEarned', 'ascensionLevel',
-                'selectedClass', 'permanentUpgrades', 'bestFloor', 'bestLevel',
-                'totalKills', 'totalBossKills', 'totalRuns', 'totalPlayTimeSec',
-                'bestiaryKills', 'discoveredSynergies', 'unlockedAchievements',
-                'claimedAchievements', 'redeemedCodes', 'unlockedSecretClasses',
-                'records', 'settings', 'narrative', 'updatedAt', 'version'
-              ])
-              && (!('saveVersion' in existing()) || !isNumber(existing().saveVersion) || existing().saveVersion >= 10000000 || incoming().saveVersion > existing().saveVersion)
-              && (!('redeemedCodes' in existing()) || !(existing().redeemedCodes is list) || existing().redeemedCodes.size() == 0 || existing().redeemedCodes.size() > 64 || incoming().redeemedCodes.hasAll(existing().redeemedCodes))
-              && (!('unlockedSecretClasses' in existing()) || !(existing().unlockedSecretClasses is list) || existing().unlockedSecretClasses.size() == 0 || existing().unlockedSecretClasses.size() > 16 || incoming().unlockedSecretClasses.hasAll(existing().unlockedSecretClasses))
+              incoming().diff(existing()).affectedKeys().hasOnly(saveUpdateAllowedKeys())
+              && (!('saveVersion' in existing()) || !(existing().saveVersion is int || existing().saveVersion is float) || incoming().saveVersion > existing().saveVersion)
+              && (!('redeemedCodes' in existing()) || !(existing().redeemedCodes is list) || existing().redeemedCodes.size() == 0 || incoming().redeemedCodes.hasAll(existing().redeemedCodes))
+              && (!('unlockedSecretClasses' in existing()) || !(existing().unlockedSecretClasses is list) || existing().unlockedSecretClasses.size() == 0 || incoming().unlockedSecretClasses.hasAll(existing().unlockedSecretClasses))
               && incoming().crystals == 25
               && incoming().totalCrystalsEarned == 25
               && incoming().ascensionLevel == 0

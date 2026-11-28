@@ -662,7 +662,107 @@ class AudioEngine {
   }
 
   public startCinematicAmbience() {
-    this.startAmbientChord('cinematic', [55.0, 82.4, 130.8, 164.8], 440, 'triangle');
+    this.setCinematicAmbience('aetherion');
+  }
+
+  public setCinematicAmbience(
+    theme:
+      | 'aetherion'
+      | 'ritual'
+      | 'tower_birth'
+      | 'fallen'
+      | 'awakening'
+      | 'celestial_truth'
+      | 'infinite'
+  ) {
+    const profiles: Record<
+      typeof theme,
+      { freqs: number[]; filter: number; wave: OscillatorType }
+    > = {
+      // Solemn cathedral twilight fifths (A minor / D dorian gold resonance)
+      aetherion: { freqs: [65.4, 98.0, 146.8, 196.0], filter: 420, wave: 'triangle' },
+      // Tense ritual tritone & low rumbling obsidian sub-drone
+      ritual: { freqs: [51.9, 73.4, 103.8, 155.6], filter: 320, wave: 'sawtooth' },
+      // Colossal monolith sub-bass & fractured arcane overtone
+      tower_birth: { freqs: [43.7, 65.4, 98.0, 138.6], filter: 280, wave: 'sawtooth' },
+      // Mournful cold subterranean wind & hollow minor ninth
+      fallen: { freqs: [58.3, 87.3, 130.8, 174.6], filter: 300, wave: 'sine' },
+      // Resolute warm dark-fantasy horn-like fifth before the threshold
+      awakening: { freqs: [55.0, 82.4, 110.0, 164.8], filter: 460, wave: 'triangle' },
+      // Luminous radiant high celestial cathedral chord
+      celestial_truth: { freqs: [73.4, 110.0, 164.8, 220.0], filter: 640, wave: 'triangle' },
+      // Expansive shimmering starlit fifths
+      infinite: { freqs: [65.4, 98.0, 146.8, 246.9], filter: 720, wave: 'sine' },
+    };
+    const p = profiles[theme] ?? profiles.aetherion;
+    this.startAmbientChord(`cinematic_${theme}`, p.freqs, p.filter, p.wave);
+  }
+
+  public playCinematicSceneCue(
+    theme:
+      | 'aetherion'
+      | 'ritual'
+      | 'tower_birth'
+      | 'fallen'
+      | 'awakening'
+      | 'celestial_truth'
+      | 'infinite'
+  ) {
+    if (theme === 'aetherion') {
+      // Distant cathedral bell toll + warm crystal shimmer
+      this.playTone({ type: 'sine', freqStart: 196, freqEnd: 194, duration: 1.2, gain: 0.14 });
+      this.playTone({ type: 'triangle', freqStart: 392, freqEnd: 390, duration: 0.9, gain: 0.08, delay: 0.06 });
+      this.playTone({ type: 'sine', freqStart: 587.3, freqEnd: 584, duration: 0.75, gain: 0.05, delay: 0.18 });
+    } else if (theme === 'ritual') {
+      // Arcane fracture crack + crimson lightning rumble
+      this.playNoise(0.32, 0.14, 950);
+      this.playTone({ type: 'sawtooth', freqStart: 146, freqEnd: 52, duration: 0.95, gain: 0.18 });
+      this.playTone({ type: 'triangle', freqStart: 466, freqEnd: 185, duration: 0.55, gain: 0.1, delay: 0.08 });
+    } else if (theme === 'tower_birth') {
+      // Tectonic stone monolith eruption
+      this.playNoise(0.55, 0.16, 420);
+      this.playTone({ type: 'sawtooth', freqStart: 92, freqEnd: 38, duration: 1.25, gain: 0.2 });
+      this.playTone({ type: 'sine', freqStart: 138.6, freqEnd: 69.3, duration: 1.0, gain: 0.12, delay: 0.14 });
+    } else if (theme === 'fallen') {
+      // Hollow mournful crypt wind & distant spectral bell
+      this.playNoise(0.6, 0.07, 680);
+      this.playTone({ type: 'sine', freqStart: 233.1, freqEnd: 174.6, duration: 0.95, gain: 0.11 });
+      this.playTone({ type: 'triangle', freqStart: 349.2, freqEnd: 293.7, duration: 0.85, gain: 0.06, delay: 0.22 });
+    } else if (theme === 'awakening') {
+      // Low war-horn swell + warm ember ignition
+      this.playTone({ type: 'sawtooth', freqStart: 110, freqEnd: 110.5, duration: 1.15, gain: 0.13 });
+      this.playTone({ type: 'triangle', freqStart: 164.8, freqEnd: 220, duration: 0.95, gain: 0.1, delay: 0.14 });
+      this.playTone({ type: 'sine', freqStart: 329.6, freqEnd: 330, duration: 0.8, gain: 0.06, delay: 0.28 });
+    } else if (theme === 'celestial_truth') {
+      // Sacred golden harmonic bloom
+      [220, 293.7, 329.6, 440, 587.3].forEach((freq, idx) => {
+        this.playTone({
+          type: idx % 2 === 0 ? 'sine' : 'triangle',
+          freqStart: freq,
+          freqEnd: freq * 1.005,
+          duration: 1.0,
+          gain: 0.09,
+          delay: idx * 0.09,
+        });
+      });
+    } else {
+      // Infinite ascension resonance
+      [196, 293.7, 392, 523.3].forEach((freq, idx) => {
+        this.playTone({
+          type: 'sine',
+          freqStart: freq,
+          freqEnd: freq * 1.02,
+          duration: 0.95,
+          gain: 0.09,
+          delay: idx * 0.1,
+        });
+      });
+    }
+  }
+
+  public playCinematicBeatAdvance() {
+    this.playTone({ type: 'sine', freqStart: 240, freqEnd: 180, duration: 0.09, gain: 0.055 });
+    this.playTone({ type: 'triangle', freqStart: 480, freqEnd: 390, duration: 0.06, gain: 0.035, delay: 0.02 });
   }
 
   public playCinematicPulse() {

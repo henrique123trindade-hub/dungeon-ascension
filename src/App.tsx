@@ -137,6 +137,8 @@ export default function App() {
 
   const pendingCloudSyncTimerRef = useRef<number | null>(null);
   const pendingCloudSyncDirtyRef = useRef(false);
+  const cloudSyncBackoffUntilRef = useRef<number>(0);
+  const cloudSyncConsecutiveFailsRef = useRef<number>(0);
   const globalPointerDownRef = useRef(false);
   const globalHeldKeysRef = useRef<Set<string>>(new Set());
   const pendingStartClassRef = useRef<ClassId | undefined>(undefined);
@@ -185,7 +187,7 @@ export default function App() {
   }, []);
 
   // Flush versioned cloud save immediately when needed (never per frame or per attack!)
-  const flushCloudSaveNow = useCallback(async (overrideSave?: SaveData) => {
+  const flushCloudSaveNow = useCallback(async (overrideSave?: SaveData, force = false) => {
     if (pendingCloudSyncTimerRef.current !== null) {
       window.clearTimeout(pendingCloudSyncTimerRef.current);
       pendingCloudSyncTimerRef.current = null;
@@ -194,12 +196,23 @@ export default function App() {
     const prof = profileRef.current;
     if (!user || !user.emailVerified || !prof) return;
 
+    const now = Date.now();
+    if (!force && now < cloudSyncBackoffUntilRef.current) {
+      pendingCloudSyncDirtyRef.current = true;
+      return;
+    }
+
     pendingCloudSyncDirtyRef.current = false;
     const targetSave = overrideSave ?? saveRef.current;
     try {
       await syncCloudSave(user.uid, targetSave);
+      cloudSyncConsecutiveFailsRef.current = 0;
+      cloudSyncBackoffUntilRef.current = 0;
     } catch {
-      // Keep dirty flag so next milestone or reconnect flushes safely without interrupting play
+      // Back off automatic retries so transient permission/network issues never spam duplicate errors on every floor/event
+      cloudSyncConsecutiveFailsRef.current = Math.min(5, cloudSyncConsecutiveFailsRef.current + 1);
+      const backoffMs = Math.min(60000, 5000 * Math.pow(2, cloudSyncConsecutiveFailsRef.current - 1));
+      cloudSyncBackoffUntilRef.current = Date.now() + backoffMs;
       pendingCloudSyncDirtyRef.current = true;
     }
   }, []);
@@ -212,7 +225,10 @@ export default function App() {
 
       pendingCloudSyncDirtyRef.current = true;
       if (immediate) {
-        void flushCloudSaveNow();
+        void flushCloudSaveNow(undefined, false);
+        return;
+      }
+      if (Date.now() < cloudSyncBackoffUntilRef.current) {
         return;
       }
       if (pendingCloudSyncTimerRef.current !== null) {
@@ -220,7 +236,7 @@ export default function App() {
       }
       pendingCloudSyncTimerRef.current = window.setTimeout(() => {
         pendingCloudSyncTimerRef.current = null;
-        void flushCloudSaveNow();
+        void flushCloudSaveNow(undefined, false);
       }, delayMs);
     },
     [flushCloudSaveNow]
@@ -587,8 +603,12 @@ export default function App() {
     setUnseenItemIds((prev) => (prev.length === 0 ? prev : []));
   }, []);
 
+  const dismissChapterTransition = useCallback(() => {
+    setChapterTransition(null);
+  }, []);
+
   const showNarrativeOverlay = useCallback(
-    (payload: Omit<NarrativeOverlayPayload, 'id'>, durationMs = 4400) => {
+    (payload: Omit<NarrativeOverlayPayload, 'id'>, durationMs = 5000) => {
       if (narrativeOverlayTimerRef.current !== null) {
         window.clearTimeout(narrativeOverlayTimerRef.current);
       }
@@ -630,7 +650,7 @@ export default function App() {
             text: whisper.message,
             accentColor: '#c084fc',
           },
-          5200
+          5000
         );
       };
 
@@ -789,7 +809,7 @@ export default function App() {
             text: payload.text,
             accentColor: payload.accentColor,
           },
-          4400
+          5000
         );
       },
       onBossDefeatedNarrative: (bossId, floor) => {
@@ -862,7 +882,7 @@ export default function App() {
             text: frag.excerpt,
             accentColor: '#d4a64a',
           },
-          5200
+          5000
         );
       },
       onMythicPicked: () => {
@@ -1380,7 +1400,7 @@ export default function App() {
           chapterIndex={chapterTransition.chapterIndex}
           floor={chapterTransition.floor}
           isFirstDiscovery={chapterTransition.isFirstDiscovery}
-          onDismiss={() => setChapterTransition(null)}
+          onDismiss={dismissChapterTransition}
         />
       )}
 

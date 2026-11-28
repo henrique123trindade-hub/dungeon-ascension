@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { BOSSES } from '../game/data/bosses';
 import { CLASS_LIST } from '../game/data/classes';
 import { ENEMY_LIST } from '../game/data/enemies';
+import { CINEMATIC_ARTWORKS } from '../game/data/cinematicAssets';
 import {
   BOSS_DIALOGUES,
   CHAPTERS,
@@ -578,41 +579,77 @@ export const AscensionArchiveModal: React.FC<AscensionArchiveModalProps> = ({
             {Object.values(CINEMATICS).map((cin) => {
               const unlocked =
                 cin.id === 'intro'
-                  ? narrative.introSeen || unlockedCinematicsSet.has('intro')
+                  ? true
                   : narrative.infiniteAscensionUnlocked || unlockedCinematicsSet.has(cin.id);
+              const previewArt = CINEMATIC_ARTWORKS[cin.previewArtworkKey];
 
               return (
                 <RpgPanel
                   key={cin.id}
                   bezel={unlocked ? 'gold' : 'iron'}
                   chamfer="sm"
-                  innerClassName={`p-5 flex flex-col justify-between gap-4 ${
-                    unlocked ? '' : 'opacity-75'
+                  innerClassName={`overflow-hidden flex flex-col justify-between ${
+                    unlocked ? '' : 'opacity-80'
                   }`}
                 >
                   <div>
-                    <div className="text-[11px] font-mono-num uppercase tracking-[0.2em] text-[#d4a64a]">
-                      {cin.subtitle}
+                    <div
+                      className="relative aspect-[16/9] w-full overflow-hidden border-b border-[#c99a45]/25"
+                      style={{ background: previewArt.fallbackGradient }}
+                    >
+                      <img
+                        src={previewArt.src}
+                        alt={unlocked ? previewArt.alt : 'Visão selada da Torre do Abismo'}
+                        referrerPolicy="no-referrer"
+                        className={`w-full h-full object-cover transition-transform duration-500 ${
+                          unlocked ? 'brightness-90 hover:scale-[1.03]' : 'brightness-[0.28] grayscale'
+                        }`}
+                        style={{ objectPosition: previewArt.focalPoint }}
+                      />
+                      <div
+                        className="absolute inset-0 pointer-events-none"
+                        style={{
+                          background:
+                            'linear-gradient(180deg, rgba(6,5,10,0.12) 0%, rgba(6,5,10,0.82) 100%)',
+                        }}
+                      />
+                      <div className="absolute bottom-3 left-4 right-4 flex items-end justify-between gap-2">
+                        <div>
+                          <div className="text-[10px] font-mono-num uppercase tracking-[0.2em] text-[#e3b55c]">
+                            {cin.subtitle}
+                          </div>
+                          <h3 className="font-display font-bold text-xl text-[#f7e7c1] mt-0.5 drop-shadow">
+                            {unlocked ? cin.title : 'Visão Selada'}
+                          </h3>
+                        </div>
+                        {!unlocked && <LockIcon className="w-5 h-5 text-[#9a90a6] shrink-0" />}
+                      </div>
                     </div>
-                    <h3 className="font-display font-bold text-xl text-[#f7e7c1] mt-1">
-                      {unlocked ? cin.title : 'Visão Selada'}
-                    </h3>
-                    <p className="text-xs text-[#b4a99a] mt-2 leading-relaxed">
-                      {unlocked
-                        ? 'Disponível para rever a qualquer momento sem alterar seu progresso.'
-                        : cin.unlockHint}
-                    </p>
+
+                    <div className="p-5 pb-3">
+                      <p className="text-xs text-[#cdc2b2] leading-relaxed">
+                        {unlocked ? cin.synopsis : cin.unlockHint}
+                      </p>
+                      {unlocked && (
+                        <div className="mt-3 text-[10px] font-mono-num uppercase tracking-[0.16em] text-[#9b9082]">
+                          {cin.scenes.length} atos ilustrados · Avanço controlado pelo jogador
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  <div>
+                  <div className="px-5 pb-5 pt-2">
                     {unlocked ? (
                       <RpgButton
                         variant="arcane"
                         size="md"
                         icon={<VisionFilmIcon className="w-4 h-4" />}
                         onClick={() => onReplayCinematic(cin.id)}
+                        data-testid={`replay-cinematic-${cin.id}`}
                       >
-                        Rever Cinematográfica
+                        {narrative.introSeen || cin.id !== 'intro'
+                          ? 'Rever Visão'
+                          : 'Assistir Prólogo'}
                       </RpgButton>
                     ) : (
                       <RpgButton variant="ghost" size="sm" locked>

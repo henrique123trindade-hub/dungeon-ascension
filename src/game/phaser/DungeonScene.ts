@@ -11,11 +11,15 @@ import {
   calculateAttackDamage,
   COMBO_MIN_HITS,
   COMBO_WINDOW_SEC,
+  computeBossXpValue,
   computeComboMultiplier,
+  computeEnemyXpValue,
+  computeFloorClearXp,
   computePlayerStats,
   computeSangueColoradoBonus,
   createEmptyModifiers,
   createStarterWeapon,
+  findBestEquipmentUpgrades,
   FloorWavePlan,
   generateDungeonLayout,
   generateEquipmentItem,
@@ -26,6 +30,7 @@ import {
   getFloorEnemyCount,
   getFloorWavePlan,
   RARITY_META,
+  stackSpecialMultiplier,
   xpForLevel,
 } from '../systems/balance';
 import { getLootVisualProfile } from '../systems/lootDiscovery';
@@ -330,7 +335,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
   private portalTransitionLock = false;
   private pillarsLayout: Array<{ x: number; y: number; w: number; h: number }> = [];
   private floorModifierText: string | null = null;
-  private floorRewardMult = 1;
+  private floorXpMult = 1;
+  private floorGoldMult = 1;
+  private currentFloorCadenceScale = 1;
   private cursedFloorMult = 1;
   private floorHasChaosSeal = false;
   private enemiesTotalOnFloor = 0;
@@ -969,7 +976,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.portalOpen = false;
     this.portalTransitionLock = false;
     this.floorModifierText = null;
-    this.floorRewardMult = 1;
+    this.floorXpMult = 1;
+    this.floorGoldMult = 1;
+    this.currentFloorCadenceScale = getEnemyScaling(floorNum, this.ascensionLevel).attackCadenceScale;
     this.cursedFloorMult = 1;
     this.floorHasChaosSeal = false;
 
@@ -980,7 +989,6 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
 
     if (infMod) {
       this.floorModifierText = infMod.name;
-      this.floorRewardMult = infMod.rewardMult;
       this.floorHasChaosSeal = infMod.id === 'chaos_seal';
     }
 
@@ -1152,9 +1160,11 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       const eventRoll = Math.random();
       if (eventRoll < 0.16) {
         this.cursedFloorMult = 1.24;
-        this.floorModifierText = 'Sala Amaldiçoada (+100% EXP & Loot)';
-        this.floorRewardMult *= 2.0;
-        this.pushNotice('Sala Amaldiçoada! Inimigos mais fortes, recompensas dobradas.', 'crimson');
+        const xpPct = Math.round((BALANCE_CONFIG.xp.cursedFloorXpMult - 1) * 100);
+        this.floorModifierText = `Sala Amaldiçoada (+${xpPct}% EXP & 2x Loot)`;
+        this.floorXpMult *= BALANCE_CONFIG.xp.cursedFloorXpMult;
+        this.floorGoldMult *= BALANCE_CONFIG.xp.cursedFloorGoldMult;
+        this.pushNotice(`Sala Amaldiçoada! Inimigos mais fortes, +${xpPct}% EXP e ouro dobrado.`, 'crimson');
       } else if (eventRoll < 0.3) {
         this.timedChallenge = { remainingSec: 34, totalSec: 34, rewarded: false };
         this.pushNotice('Desafio Contra o Tempo: limpe o andar em 34s para um Baú Épico!', 'gold');
@@ -1451,8 +1461,8 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       speed,
       radius,
       resistance: Math.min(0.62, scale.resistance + (archetypeId === 'golem' ? 0.24 : 0) + (eliteMod === 'armored' ? 0.18 : 0)),
-      xpValue: Math.round(def.xpValue * scale.rewardScale * (eMod ? 2.4 : 1) * this.floorRewardMult),
-      goldValue: Math.round(def.goldValue * scale.rewardScale * (eMod ? 2.8 : 1) * this.floorRewardMult),
+      xpValue: computeEnemyXpValue(def.xpValue, this.floor, this.ascensionLevel, Boolean(eMod), this.floorXpMult),
+      goldValue: Math.round(def.goldValue * scale.rewardScale * (eMod ? 2.8 : 1) * this.floorGoldMult),
       aiTimer: 0.35 + Math.random() * 0.7,
       attackCooldown: 0.65 + Math.random() * 0.85,
       windupTimer: 0,
@@ -1527,8 +1537,8 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       damage,
       speed: bossDef.speed * Math.min(1.45, scale.speedScale),
       radius: bossDef.radius,
-      resistance: Math.min(0.52, scale.resistance + bc.baseResistanceBonus),
-      xpValue: Math.round(280 * scale.rewardScale * (bossDef.isMegaBoss ? 2.4 : 1)),
+      resistance: Math.min(bc.bossResistanceCap, scale.resistance + bc.baseResistanceBonus),
+      xpValue: computeBossXpValue(this.floor, this.ascensionLevel, bossDef.isMegaBoss),
       goldValue: Math.round(180 * scale.rewardScale * (bossDef.isMegaBoss ? 2.5 : 1)),
       aiTimer: 0.8,
       attackCooldown: 1.25,
@@ -3271,7 +3281,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       e.knockVx *= Math.pow(0.01, dt);
       e.knockVy *= Math.pow(0.01, dt);
 
-      if (e.attackCooldown > 0) e.attackCooldown -= dt;
+      if (e.attackCooldown > 0) e.attackCooldown -= dt * this.currentFloorCadenceScale;
       e.aiTimer -= dt;
 
       if (e.slowTimer > 0) {
@@ -3539,6 +3549,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
 
   private getMaxAttackTokens(): number {
     const ec = BALANCE_CONFIG.enemies;
+    if (this.floor >= ec.lateFloorThreshold) return ec.lateFloorAttackTokens;
     return this.floor >= ec.midFloorThreshold ? ec.midFloorAttackTokens : ec.baseAttackTokens;
   }
 
@@ -5018,6 +5029,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       currentSkills: this.skills,
       playerLevel: choiceLevel,
       classId: this.classId,
+      currentMods: this.mods,
     });
     const highest = options.reduce((acc, o) => {
       const rank = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
@@ -5049,8 +5061,10 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         this.hp = Math.min(this.computedStats.maxHp, this.hp + Math.round(this.computedStats.maxHp * 0.14));
       }
     } else if (option.kind === 'multiplier' && option.multDelta) {
-      this.mods[option.multDelta.field] = Number(
-        (this.mods[option.multDelta.field] * option.multDelta.factor).toFixed(2)
+      this.mods[option.multDelta.field] = stackSpecialMultiplier(
+        option.multDelta.field,
+        this.mods[option.multDelta.field],
+        option.multDelta.factor
       );
     }
 
@@ -5161,10 +5175,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       audioEngine.playPortalOpen();
 
       // Floor clear XP & crystal bonus
-      const clearXp = Math.round(
-        (BALANCE_CONFIG.xp.floorClearBase + this.floor * BALANCE_CONFIG.xp.floorClearPerFloor) *
-          this.computedStats.xpMultiplier
-      );
+      const clearXp = Math.round(computeFloorClearXp(this.floor) * this.computedStats.xpMultiplier);
       this.grantXp(clearXp);
       const clearCrystals = Math.max(2, Math.round((2 + Math.floor(this.floor / 3)) * (1 + this.ascensionLevel * 0.4)));
       this.crystalsRun += clearCrystals;
@@ -5230,15 +5241,15 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
           {
             id: 'altar_power',
             label: 'Pacto da Lâmina Carmesim',
-            detail: 'Multiplica seu dano em troca de vitalidade máxima.',
-            rewardText: '+100% Dano',
-            riskText: '-30% Vida Máxima',
+            detail: 'Eleva seu dano em troca de vitalidade máxima.',
+            rewardText: `+${Math.round(BALANCE_CONFIG.player.altarPowerDamagePct * 100)}% Dano`,
+            riskText: `-${Math.round(BALANCE_CONFIG.player.altarPowerHpPenaltyPct * 100)}% Vida Máxima`,
           },
           {
             id: 'altar_crit',
             label: 'Olho do Eclipse',
-            detail: 'Eleva enormemente seu crítico e velocidade de ataque.',
-            rewardText: '+25% Chance Crítica · +30% Vel. Ataque',
+            detail: 'Eleva seu crítico e velocidade de ataque.',
+            rewardText: `+${Math.round(BALANCE_CONFIG.player.altarCritChance * 100)}% Chance Crítica · +${Math.round(BALANCE_CONFIG.player.altarCritAspdPct * 100)}% Vel. Ataque`,
             riskText: 'Perde 35% da Vida Atual',
           },
           {
@@ -5326,16 +5337,19 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       if (choiceId === 'altar_power') {
         ref.used = true;
         ref.sprite.setAlpha(0.35);
-        this.mods.damagePct += 1.0;
-        this.mods.maxHpPct -= 0.3;
+        this.mods.damagePct += BALANCE_CONFIG.player.altarPowerDamagePct;
+        this.mods.maxHpPct -= BALANCE_CONFIG.player.altarPowerHpPenaltyPct;
         this.recomputeStats(false);
-        this.pushNotice('Pacto selado: +100% Dano, -30% Vida Máxima!', 'crimson');
+        this.pushNotice(
+          `Pacto selado: +${Math.round(BALANCE_CONFIG.player.altarPowerDamagePct * 100)}% Dano, -${Math.round(BALANCE_CONFIG.player.altarPowerHpPenaltyPct * 100)}% Vida Máxima!`,
+          'crimson'
+        );
         phaserBridge.emitMemoryFragmentSource('altar', this.floor);
       } else if (choiceId === 'altar_crit') {
         ref.used = true;
         ref.sprite.setAlpha(0.35);
-        this.mods.critChance += 0.25;
-        this.mods.attackSpeedPct += 0.3;
+        this.mods.critChance += BALANCE_CONFIG.player.altarCritChance;
+        this.mods.attackSpeedPct += BALANCE_CONFIG.player.altarCritAspdPct;
         this.hp = Math.max(10, Math.round(this.hp * 0.65));
         this.recomputeStats(false);
         this.pushNotice('Olho do Eclipse concedido!', 'violet');
@@ -5431,6 +5445,36 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     phaserBridge.emitGearEquipped(item);
     this.recomputeStats(false);
     this.emitHudSnapshot(true);
+  }
+
+  public equipBestItems(): number {
+    const upgrades = findBestEquipmentUpgrades(this.inventory, this.equipped, this.level);
+    if (upgrades.length === 0) return 0;
+
+    let lastEquipped: EquipmentItem | null = null;
+    let equippedCount = 0;
+
+    for (const upgrade of upgrades) {
+      const idx = this.inventory.findIndex((i) => i.id === upgrade.item.id);
+      if (idx === -1) continue;
+      const [item] = this.inventory.splice(idx, 1);
+      const prev = this.equipped[item.slot];
+      if (prev) this.inventory.push(prev);
+      this.equipped[item.slot] = item;
+      lastEquipped = item;
+      equippedCount++;
+    }
+
+    if (equippedCount === 0) return 0;
+
+    this.playerEquippedInRun = true;
+    audioEngine.playUiClick();
+    if (lastEquipped) {
+      phaserBridge.emitGearEquipped(lastEquipped);
+    }
+    this.recomputeStats(false);
+    this.emitHudSnapshot(true);
+    return equippedCount;
   }
 
   public unequipSlot(slot: EquipmentSlot) {

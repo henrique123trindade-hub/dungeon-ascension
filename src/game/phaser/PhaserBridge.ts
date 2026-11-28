@@ -63,6 +63,7 @@ export interface DungeonController {
   resumeAfterLevelUp: () => void;
   resolveEventChoice: (choiceId: string) => void;
   equipItem: (itemId: string) => void;
+  equipBestItems: () => number;
   unequipSlot: (slot: EquipmentSlot) => void;
   upgradeItem: (itemId: string) => boolean;
   sellItem: (itemId: string) => void;

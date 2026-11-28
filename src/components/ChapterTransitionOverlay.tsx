@@ -1,6 +1,8 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { CHAPTERS } from '../game/data/lore';
 import { RpgDivider } from './ui/RpgPrimitives';
+
+export const CHAPTER_BANNER_AUTO_DISMISS_MS = 5000;
 
 interface ChapterTransitionOverlayProps {
   chapterIndex: number;
@@ -16,11 +18,15 @@ export const ChapterTransitionOverlay: React.FC<ChapterTransitionOverlayProps> =
   onDismiss,
 }) => {
   const chapter = CHAPTERS[Math.max(0, Math.min(CHAPTERS.length - 1, chapterIndex))];
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
 
   useEffect(() => {
-    const timer = window.setTimeout(onDismiss, isFirstDiscovery ? 4200 : 3000);
+    const timer = window.setTimeout(() => {
+      onDismissRef.current();
+    }, CHAPTER_BANNER_AUTO_DISMISS_MS);
     return () => window.clearTimeout(timer);
-  }, [chapterIndex, floor, isFirstDiscovery, onDismiss]);
+  }, [chapterIndex, floor, isFirstDiscovery]);
 
   return (
     <div
@@ -40,13 +46,13 @@ export const ChapterTransitionOverlay: React.FC<ChapterTransitionOverlayProps> =
         onClick={(e) => {
           e.stopPropagation();
           e.currentTarget.blur();
-          onDismiss();
+          onDismissRef.current();
         }}
         className="pointer-events-auto cursor-pointer max-w-xl w-full rpg-panel-shadow animate-modal-enter text-center"
       >
         <div className="rpg-bezel-gold rpg-chamfer-md p-[2px]">
           <div
-            className="rpg-stone-surface rpg-chamfer-md px-7 py-5 text-center border-t-2"
+            className="rpg-stone-surface rpg-chamfer-md px-7 pt-5 pb-4 text-center border-t-2 relative overflow-hidden"
             style={{ borderTopColor: chapter.accentColor }}
           >
             <div className="flex items-center justify-center gap-3 text-[11px] font-mono-num uppercase tracking-[0.26em]">
@@ -83,6 +89,18 @@ export const ChapterTransitionOverlay: React.FC<ChapterTransitionOverlayProps> =
               </span>{' '}
               {chapter.mechanicDescription}
             </p>
+
+            {/* Subtle 5-second auto-dismiss indicator */}
+            <div className="mt-3.5 h-[2px] w-full bg-white/10 overflow-hidden">
+              <div
+                key={`${chapterIndex}-${floor}-${isFirstDiscovery ? 'new' : 'seen'}`}
+                className="h-full origin-left animate-rpg-timer-drain"
+                style={{
+                  animationDuration: `${CHAPTER_BANNER_AUTO_DISMISS_MS}ms`,
+                  background: `linear-gradient(90deg, ${chapter.accentColor}, #f7de9c)`,
+                }}
+              />
+            </div>
           </div>
         </div>
       </button>

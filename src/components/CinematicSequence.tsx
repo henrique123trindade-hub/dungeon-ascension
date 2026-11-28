@@ -1,7 +1,24 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { CINEMATICS, type CinematicDef, type CinematicSceneDef } from '../game/data/lore';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
+import { CINEMATIC_ARTWORKS, type CinematicArtworkKey } from '../game/data/cinematicAssets';
+import {
+  CINEMATICS,
+  type CinematicCameraMotion,
+  type CinematicDef,
+  type CinematicSceneDef,
+} from '../game/data/lore';
 import { audioEngine } from '../game/systems/audioEngine';
-import { FastForwardIcon, SkipIcon } from './Icons';
+import {
+  computeAutoAdvanceProgress,
+  computeRevealCharCount,
+  createInitialPlaybackState,
+  DEFAULT_REVEAL_CHARS_PER_SEC,
+  flattenCinematicBeats,
+  handlePrimaryAdvance,
+  handleStepBack,
+  type CinematicPlaybackState,
+} from '../game/systems/cinematicLogic';
+import { SkipIcon } from './Icons';
 import { RpgButton } from './ui/RpgPrimitives';
 
 interface CinematicSequenceProps {
@@ -9,547 +26,801 @@ interface CinematicSequenceProps {
   onComplete: () => void;
 }
 
-interface TimelineEntry {
-  sceneIndex: number;
-  lineIndex: number;
-  scene: CinematicSceneDef;
-  text: string;
-  emphasis?: 'normal' | 'accent' | 'final';
-  startSec: number;
-  endSec: number;
+interface AtmosphericParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  alpha: number;
+  phase: number;
+  kind: 'ember' | 'ash' | 'spark' | 'wisp' | 'star';
 }
 
-function drawSceneArtwork(
+function createParticlePool(count: number): AtmosphericParticle[] {
+  const pool: AtmosphericParticle[] = [];
+  for (let i = 0; i < count; i++) {
+    pool.push({
+      x: Math.random(),
+      y: Math.random(),
+      vx: (Math.random() - 0.5) * 0.018,
+      vy: -(0.01 + Math.random() * 0.032),
+      size: 1.1 + Math.random() * 2.6,
+      alpha: 0.25 + Math.random() * 0.65,
+      phase: Math.random() * Math.PI * 2,
+      kind: i % 5 === 0 ? 'spark' : i % 3 === 0 ? 'wisp' : 'ember',
+    });
+  }
+  return pool;
+}
+
+function drawAtmosphericOverlay(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
   theme: CinematicSceneDef['theme'],
-  t: number,
-  sceneProgress: number,
   accentColor: string,
-  secondaryColor: string
+  secondaryColor: string,
+  t: number,
+  dt: number,
+  particles: AtmosphericParticle[]
 ) {
   ctx.clearRect(0, 0, w, h);
 
-  // Deep atmospheric sky/void gradient
-  const bg = ctx.createRadialGradient(w * 0.5, h * 0.44, 40, w * 0.5, h * 0.46, Math.max(w, h) * 0.72);
+  // 1. Scene-matched volumetric atmospheric lighting (subtle, enhances painted art without obscuring it)
   if (theme === 'aetherion') {
-    bg.addColorStop(0, '#2a2117');
-    bg.addColorStop(0.55, '#131018');
-    bg.addColorStop(1, '#060509');
-  } else if (theme === 'ritual') {
-    bg.addColorStop(0, '#2d0c16');
-    bg.addColorStop(0.5, '#170a1c');
-    bg.addColorStop(1, '#050408');
-  } else if (theme === 'tower_birth') {
-    bg.addColorStop(0, '#1e1033');
-    bg.addColorStop(0.55, '#0e0a18');
-    bg.addColorStop(1, '#050408');
-  } else if (theme === 'fallen') {
-    bg.addColorStop(0, '#171b26');
-    bg.addColorStop(0.55, '#0c0d14');
-    bg.addColorStop(1, '#050508');
-  } else if (theme === 'celestial_truth') {
-    bg.addColorStop(0, '#332710');
-    bg.addColorStop(0.55, '#17111a');
-    bg.addColorStop(1, '#060508');
-  } else if (theme === 'infinite') {
-    bg.addColorStop(0, '#2a1038');
-    bg.addColorStop(0.5, '#130b1c');
-    bg.addColorStop(1, '#050408');
-  } else {
-    bg.addColorStop(0, '#231518');
-    bg.addColorStop(0.55, '#0f0b12');
-    bg.addColorStop(1, '#050407');
-  }
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, w, h);
-
-  // Subtle Ken Burns camera drift
-  ctx.save();
-  const zoom = 1 + sceneProgress * 0.08;
-  const panX = Math.sin(t * 0.25) * 14;
-  const panY = -sceneProgress * 12;
-  ctx.translate(w * 0.5 + panX, h * 0.45 + panY);
-  ctx.scale(zoom, zoom);
-  ctx.translate(-w * 0.5, -h * 0.45);
-
-  const cx = w * 0.5;
-  const cy = h * 0.44;
-
-  // Theme-specific illustrated dark-fantasy centerpiece
-  if (theme === 'aetherion') {
-    // Distant silhouetted golden citadel spires + Floating Núcleo da Ascensão crystal
-    ctx.fillStyle = 'rgba(12, 10, 16, 0.92)';
-    const spires = [
-      [-310, 150, 48, 170],
-      [-230, 130, 60, 210],
-      [-140, 100, 52, 240],
-      [90, 105, 54, 235],
-      [185, 135, 62, 200],
-      [265, 155, 48, 165],
-    ];
-    for (const [ox, oy, sw, sh] of spires) {
-      ctx.beginPath();
-      ctx.moveTo(cx + ox, cy + oy + sh);
-      ctx.lineTo(cx + ox + sw * 0.18, cy + oy);
-      ctx.lineTo(cx + ox + sw * 0.5, cy + oy - 48);
-      ctx.lineTo(cx + ox + sw * 0.82, cy + oy);
-      ctx.lineTo(cx + ox + sw, cy + oy + sh);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(227, 181, 92, 0.22)';
-      ctx.lineWidth = 1.2;
-      ctx.stroke();
-    }
-
-    // Radiance behind crystal
-    const glow = ctx.createRadialGradient(cx, cy - 28, 6, cx, cy - 28, 190);
-    glow.addColorStop(0, 'rgba(248, 227, 168, 0.55)');
-    glow.addColorStop(0.45, 'rgba(147, 51, 234, 0.24)');
-    glow.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = glow;
-    ctx.beginPath();
-    ctx.arc(cx, cy - 28, 190, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Faceted Núcleo da Ascensão hovering
-    const bob = Math.sin(t * 1.8) * 7;
     ctx.save();
-    ctx.translate(cx, cy - 30 + bob);
+    const beamAlpha = 0.055 + Math.sin(t * 0.9) * 0.018;
+    const beam = ctx.createLinearGradient(w * 0.52, 0, w * 0.35, h * 0.85);
+    beam.addColorStop(0, `rgba(248, 227, 168, ${beamAlpha})`);
+    beam.addColorStop(0.55, `rgba(212, 166, 74, ${beamAlpha * 0.55})`);
+    beam.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = beam;
     ctx.beginPath();
-    ctx.moveTo(0, -68);
-    ctx.lineTo(38, -8);
-    ctx.lineTo(0, 68);
-    ctx.lineTo(-38, -8);
+    ctx.moveTo(w * 0.44, 0);
+    ctx.lineTo(w * 0.66, 0);
+    ctx.lineTo(w * 0.46, h * 0.92);
+    ctx.lineTo(w * 0.22, h * 0.92);
     ctx.closePath();
-    const cg = ctx.createLinearGradient(-32, -60, 32, 60);
-    cg.addColorStop(0, '#fef3c7');
-    cg.addColorStop(0.5, '#c084fc');
-    cg.addColorStop(1, '#4c1d95');
-    ctx.fillStyle = cg;
     ctx.fill();
-    ctx.strokeStyle = '#f8e3a8';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(0, -68);
-    ctx.lineTo(0, 68);
-    ctx.moveTo(-38, -8);
-    ctx.lineTo(38, -8);
-    ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-    ctx.lineWidth = 1;
-    ctx.stroke();
     ctx.restore();
   } else if (theme === 'ritual') {
-    // Seven Sovereign sigil rings fracturing in crimson & violet
-    ctx.save();
-    ctx.translate(cx, cy - 10);
-    for (let ring = 0; ring < 3; ring++) {
-      ctx.save();
-      ctx.rotate(t * (ring % 2 === 0 ? 0.16 : -0.12) + ring);
-      ctx.strokeStyle = ring === 0 ? 'rgba(220,38,38,0.55)' : 'rgba(168,85,247,0.42)';
-      ctx.lineWidth = ring === 0 ? 2.2 : 1.4;
-      ctx.beginPath();
-      ctx.arc(0, 0, 95 + ring * 44, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-    // 7 kneeling sovereign monoliths / crowns around the ritual circle
-    for (let i = 0; i < 7; i++) {
-      const ang = (Math.PI * 2 * i) / 7 - Math.PI / 2;
-      const sx = Math.cos(ang) * 145;
-      const sy = Math.sin(ang) * 95;
-      ctx.fillStyle = '#0c0910';
-      ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(sx, sy - 26);
-      ctx.lineTo(sx + 14, sy + 20);
-      ctx.lineTo(sx - 14, sy + 20);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // Crimson beam into central core
-      ctx.strokeStyle = `rgba(239, 68, 68, ${0.22 + 0.18 * Math.sin(t * 4 + i)})`;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(sx, sy - 8);
-      ctx.lineTo(0, 0);
-      ctx.stroke();
-    }
-    // Shattering shockwave cracks
-    const crackAlpha = Math.min(1, 0.35 + sceneProgress * 0.65);
-    ctx.strokeStyle = `rgba(250, 204, 21, ${crackAlpha * 0.7})`;
-    ctx.lineWidth = 1.8;
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 9) * Math.PI * 2 + 0.2;
-      const len = 40 + sceneProgress * 170;
-      ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(Math.cos(a) * len * 0.5 + Math.sin(a) * 14, Math.sin(a) * len * 0.5);
-      ctx.lineTo(Math.cos(a) * len, Math.sin(a) * len);
-      ctx.stroke();
-    }
-    ctx.restore();
-  } else if (theme === 'fallen') {
-    // Misty graveyard of blades, broken shields & ghostly silhouettes
-    const horizon = cy + 95;
-    const mist = ctx.createLinearGradient(0, horizon - 110, 0, horizon + 120);
-    mist.addColorStop(0, 'rgba(148,163,184,0)');
-    mist.addColorStop(0.5, 'rgba(99,102,241,0.16)');
-    mist.addColorStop(1, 'rgba(6,6,12,0.95)');
-    ctx.fillStyle = mist;
-    ctx.fillRect(0, horizon - 110, w, 240);
-
-    // Planted swords across the ridge
-    const blades = [-260, -180, -95, -20, 65, 145, 230];
-    blades.forEach((bx, idx) => {
-      const tilt = ((idx % 3) - 1) * 0.16;
-      const by = horizon + (idx % 2) * 18;
-      ctx.save();
-      ctx.translate(cx + bx, by);
-      ctx.rotate(tilt);
-      ctx.fillStyle = idx === 3 ? '#cbd5e1' : '#334155';
-      ctx.fillRect(-3, -72, 6, 72);
-      ctx.fillRect(-16, -54, 32, 5);
-      ctx.beginPath();
-      ctx.arc(0, -76, 4.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    });
-
-    // Floating soul wisps rising from fallen weapons
-    for (let i = 0; i < 18; i++) {
-      const px = cx + ((i * 89) % 620) - 310 + Math.sin(t + i) * 12;
-      const py = horizon - ((t * 28 + i * 31) % 240);
-      ctx.fillStyle = `rgba(165, 180, 252, ${0.15 + 0.3 * Math.sin(t * 2 + i)})`;
-      ctx.beginPath();
-      ctx.arc(px, py, 2.5 + (i % 3), 0, Math.PI * 2);
-      ctx.fill();
-    }
+    const pulse = Math.pow(Math.max(0, Math.sin(t * 2.1 + Math.sin(t * 0.7))), 6);
+    const radial = ctx.createRadialGradient(w * 0.5, h * 0.34, 10, w * 0.5, h * 0.34, Math.max(w, h) * 0.46);
+    radial.addColorStop(0, `rgba(244, 63, 94, ${0.09 + pulse * 0.14})`);
+    radial.addColorStop(0.5, `rgba(168, 85, 247, ${0.05 + pulse * 0.07})`);
+    radial.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = radial;
+    ctx.fillRect(0, 0, w, h);
   } else if (theme === 'tower_birth') {
-    // Monolithic endless Torre do Abismo tearing upward into the void
-    const towerW = 148;
-    const tg = ctx.createLinearGradient(cx - towerW, 0, cx + towerW, 0);
-    tg.addColorStop(0, '#09070d');
-    tg.addColorStop(0.5, '#1f1630');
-    tg.addColorStop(1, '#09070d');
-    ctx.fillStyle = tg;
-    ctx.fillRect(cx - towerW * 0.5, 20, towerW, h);
-    ctx.strokeStyle = 'rgba(192, 132, 252, 0.35)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(cx - towerW * 0.5, 20, towerW, h);
-
-    // Repeating floor slit windows ascending infinitely
-    for (let row = 0; row < 12; row++) {
-      const ry = ((row * 58 - t * 24) % (h + 60)) - 20;
-      const lit = (row + Math.floor(t * 2)) % 3 === 0;
-      ctx.fillStyle = lit ? 'rgba(245, 158, 11, 0.65)' : 'rgba(168, 85, 247, 0.32)';
-      ctx.fillRect(cx - 28, ry, 12, 22);
-      ctx.fillRect(cx + 16, ry, 12, 22);
+    const storm = Math.pow(Math.max(0, Math.sin(t * 1.45) * Math.sin(t * 3.7)), 8);
+    if (storm > 0.05) {
+      const flash = ctx.createRadialGradient(w * 0.54, h * 0.22, 10, w * 0.54, h * 0.28, w * 0.5);
+      flash.addColorStop(0, `rgba(216, 180, 254, ${storm * 0.22})`);
+      flash.addColorStop(0.6, `rgba(147, 51, 234, ${storm * 0.08})`);
+      flash.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = flash;
+      ctx.fillRect(0, 0, w, h);
     }
+  } else if (theme === 'fallen') {
+    // Low drifting crypt mist along the floor
+    const mistShift = Math.sin(t * 0.35) * w * 0.06;
+    const mist = ctx.createLinearGradient(0, h * 0.48, 0, h);
+    mist.addColorStop(0, 'rgba(99, 102, 241, 0)');
+    mist.addColorStop(0.55, 'rgba(148, 163, 184, 0.06)');
+    mist.addColorStop(1, 'rgba(15, 16, 26, 0.22)');
+    ctx.fillStyle = mist;
+    ctx.fillRect(mistShift * 0.2 - 30, h * 0.45, w + 60, h * 0.55);
+  } else if (theme === 'awakening') {
+    // Warm left & right brazier flicker + soft violet resonance inside the open portal
+    const flickL = 0.08 + Math.sin(t * 6.3) * 0.025 + Math.cos(t * 9.7) * 0.015;
+    const flickR = 0.08 + Math.cos(t * 5.8) * 0.025 + Math.sin(t * 8.4) * 0.015;
+    const gL = ctx.createRadialGradient(w * 0.16, h * 0.44, 4, w * 0.16, h * 0.44, w * 0.22);
+    gL.addColorStop(0, `rgba(251, 146, 60, ${flickL})`);
+    gL.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = gL;
+    ctx.fillRect(0, 0, w, h);
 
-    // Glowing archway gate at base
-    const gateGlow = ctx.createRadialGradient(cx, cy + 120, 6, cx, cy + 120, 120);
-    gateGlow.addColorStop(0, 'rgba(245, 158, 11, 0.72)');
-    gateGlow.addColorStop(0.5, 'rgba(168, 85, 247, 0.32)');
-    gateGlow.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = gateGlow;
-    ctx.beginPath();
-    ctx.arc(cx, cy + 120, 120, 0, Math.PI * 2);
-    ctx.fill();
+    const gR = ctx.createRadialGradient(w * 0.85, h * 0.44, 4, w * 0.85, h * 0.44, w * 0.22);
+    gR.addColorStop(0, `rgba(251, 146, 60, ${flickR})`);
+    gR.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = gR;
+    ctx.fillRect(0, 0, w, h);
+
+    const corePulse = 0.07 + Math.sin(t * 1.9) * 0.03;
+    const gCore = ctx.createRadialGradient(w * 0.6, h * 0.42, 6, w * 0.6, h * 0.42, w * 0.24);
+    gCore.addColorStop(0, `rgba(192, 132, 252, ${corePulse})`);
+    gCore.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = gCore;
+    ctx.fillRect(0, 0, w, h);
   } else if (theme === 'celestial_truth' || theme === 'infinite') {
-    // Sacred golden geometry & infinite ascending vortex
-    ctx.save();
-    ctx.translate(cx, cy - 16);
-    for (let i = 0; i < 6; i++) {
-      ctx.save();
-      ctx.rotate(t * 0.14 * (i % 2 === 0 ? 1 : -1) + i * 0.5);
-      ctx.strokeStyle = i % 2 === 0 ? 'rgba(250, 204, 21, 0.42)' : 'rgba(232, 121, 249, 0.35)';
-      ctx.lineWidth = 1.6;
-      const r = 56 + i * 32;
-      ctx.beginPath();
-      for (let k = 0; k < 6; k++) {
-        const a = (k / 6) * Math.PI * 2;
-        const px = Math.cos(a) * r;
-        const py = Math.sin(a) * r;
-        if (k === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.closePath();
-      ctx.stroke();
-      ctx.restore();
+    const glowA = 0.09 + Math.sin(t * 1.2) * 0.03;
+    const gSun = ctx.createRadialGradient(w * 0.36, h * 0.16, 12, w * 0.38, h * 0.25, w * 0.55);
+    gSun.addColorStop(0, `rgba(250, 204, 21, ${glowA})`);
+    gSun.addColorStop(0.5, `rgba(192, 132, 252, ${glowA * 0.55})`);
+    gSun.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = gSun;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  // 2. Scene-coherent floating atmospheric particles (embers, sparks, mist wisps, golden motes)
+  const speedScale =
+    theme === 'ritual' || theme === 'tower_birth' ? 1.45 : theme === 'fallen' ? 0.55 : 0.9;
+
+  for (let i = 0; i < particles.length; i++) {
+    const p = particles[i];
+    const driftX =
+      theme === 'fallen'
+        ? 0.014 + Math.sin(t * 0.6 + p.phase) * 0.008
+        : p.vx + Math.sin(t * 0.9 + p.phase) * 0.009;
+    const driftY = theme === 'fallen' ? -0.006 : p.vy * speedScale;
+
+    p.x += driftX * dt;
+    p.y += driftY * dt;
+
+    if (p.y < -0.05) {
+      p.y = 1.04;
+      p.x = Math.random();
+    } else if (p.y > 1.06) {
+      p.y = -0.04;
     }
-    const core = ctx.createRadialGradient(0, 0, 4, 0, 0, 110);
-    core.addColorStop(0, '#fef9c3');
-    core.addColorStop(0.35, accentColor);
-    core.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = core;
-    ctx.beginPath();
-    ctx.arc(0, 0, 110, 0, Math.PI * 2);
-    ctx.fill();
+    if (p.x < -0.05) p.x = 1.05;
+    if (p.x > 1.05) p.x = -0.05;
+
+    const px = p.x * w;
+    const py = p.y * h;
+    const twinkle = 0.5 + 0.5 * Math.sin(t * 2.4 + p.phase);
+    const alpha = p.alpha * (0.4 + twinkle * 0.6);
+
+    ctx.save();
+    if (theme === 'fallen' && p.kind === 'wisp') {
+      const r = p.size * 5.2;
+      const wg = ctx.createRadialGradient(px, py, 0, px, py, r);
+      wg.addColorStop(0, `rgba(196, 181, 253, ${alpha * 0.34})`);
+      wg.addColorStop(1, 'rgba(99, 102, 241, 0)');
+      ctx.fillStyle = wg;
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.globalAlpha = Math.min(0.85, alpha);
+      ctx.fillStyle = i % 3 === 0 ? secondaryColor : accentColor;
+      ctx.shadowColor = i % 3 === 0 ? secondaryColor : accentColor;
+      ctx.shadowBlur = p.size * 3;
+      ctx.beginPath();
+      ctx.arc(px, py, p.size * (0.75 + twinkle * 0.35), 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
-  } else {
-    // Awakening: radiant crest halo behind Dungeon Ascension logo
-    const halo = ctx.createRadialGradient(cx, cy - 20, 10, cx, cy - 20, 240);
-    halo.addColorStop(0, 'rgba(248, 227, 168, 0.38)');
-    halo.addColorStop(0.42, 'rgba(184, 50, 50, 0.22)');
-    halo.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = halo;
-    ctx.beginPath();
-    ctx.arc(cx, cy - 20, 240, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = 'rgba(227, 181, 92, 0.32)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(cx, cy - 20, 118 + Math.sin(t * 2) * 5, 0, Math.PI * 2);
-    ctx.stroke();
   }
-
-  ctx.restore();
-
-  // Floating embers / dust particles across the entire frame
-  for (let i = 0; i < 42; i++) {
-    const seed = i * 73.17;
-    const x = ((seed * 19.3 + Math.sin(t * 0.6 + i) * 35) % w + w) % w;
-    const y = ((h - ((t * (18 + (i % 5) * 7) + seed * 11) % (h + 40))) + h) % (h + 40) - 20;
-    const alpha = 0.16 + 0.36 * (0.5 + 0.5 * Math.sin(t * 2.2 + i));
-    ctx.fillStyle = i % 3 === 0 ? secondaryColor : accentColor;
-    ctx.globalAlpha = alpha;
-    ctx.beginPath();
-    ctx.arc(x, y, 1.2 + (i % 3) * 0.85, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-
-  // Cinematic letterbox vignette
-  const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.28, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
-  vig.addColorStop(0, 'rgba(0,0,0,0)');
-  vig.addColorStop(1, 'rgba(4,4,7,0.88)');
-  ctx.fillStyle = vig;
-  ctx.fillRect(0, 0, w, h);
 }
 
-export const CinematicSequence: React.FC<CinematicSequenceProps> = ({ cinematicId, onComplete }) => {
-  const def = CINEMATICS[cinematicId];
+function computeCameraTransform(motion: CinematicCameraMotion, progress01: number): string {
+  const p = Math.max(0, Math.min(1, progress01));
+  // Smooth ease-in-out sine curve for natural cinema crane/dolly feel
+  const eased = 0.5 - 0.5 * Math.cos(p * Math.PI);
+  switch (motion) {
+    case 'dolly_in': {
+      const scale = 1.04 + eased * 0.085;
+      const ty = -eased * 1.4;
+      return `translate3d(0%, ${ty.toFixed(3)}%, 0) scale(${scale.toFixed(4)})`;
+    }
+    case 'pan_right': {
+      const scale = 1.1;
+      const tx = -2.4 + eased * 4.8;
+      return `translate3d(${tx.toFixed(3)}%, 0%, 0) scale(${scale.toFixed(4)})`;
+    }
+    case 'pan_left': {
+      const scale = 1.1;
+      const tx = 2.4 - eased * 4.8;
+      return `translate3d(${tx.toFixed(3)}%, 0%, 0) scale(${scale.toFixed(4)})`;
+    }
+    case 'tilt_up': {
+      const scale = 1.11;
+      const ty = 2.6 - eased * 5.0;
+      return `translate3d(0%, ${ty.toFixed(3)}%, 0) scale(${scale.toFixed(4)})`;
+    }
+    case 'slow_pull':
+    default: {
+      const scale = 1.125 - eased * 0.075;
+      const ty = -0.8 + eased * 0.8;
+      return `translate3d(0%, ${ty.toFixed(3)}%, 0) scale(${scale.toFixed(4)})`;
+    }
+  }
+}
 
-  const { timeline, totalDuration } = useMemo(() => {
-    const entries: TimelineEntry[] = [];
-    let cursor = 0;
-    def.scenes.forEach((scene, sceneIndex) => {
-      scene.lines.forEach((line, lineIndex) => {
-        entries.push({
-          sceneIndex,
-          lineIndex,
-          scene,
-          text: line.text,
-          emphasis: line.emphasis,
-          startSec: cursor,
-          endSec: cursor + line.durationSec,
-        });
-        cursor += line.durationSec;
-      });
-    });
-    return { timeline: entries, totalDuration: cursor };
-  }, [def]);
+export const CinematicSequence: React.FC<CinematicSequenceProps> = ({
+  cinematicId,
+  onComplete,
+}) => {
+  const cinematic = CINEMATICS[cinematicId];
+  const beats = useMemo(() => flattenCinematicBeats(cinematic), [cinematic]);
 
-  const [elapsedSec, setElapsedSec] = useState(0);
-  const [fadingOut, setFadingOut] = useState(false);
+  const [playback, setPlayback] = useState<CinematicPlaybackState>(() =>
+    createInitialPlaybackState()
+  );
+  const [visibleChars, setVisibleChars] = useState<number>(0);
+  const [autoAdvance, setAutoAdvance] = useState<boolean>(false);
+  const [autoProgress, setAutoProgress] = useState<number>(0);
+  const [cameraProgress, setCameraProgress] = useState<number>(0);
+  const [previousArtworkKey, setPreviousArtworkKey] = useState<CinematicArtworkKey | null>(null);
+  const [sceneFadeIn, setSceneFadeIn] = useState<boolean>(true);
+  const [failedArtworks, setFailedArtworks] = useState<Record<string, boolean>>({});
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const particlesRef = useRef<AtmosphericParticle[]>(createParticlePool(64));
   const completedRef = useRef(false);
-  const lastSceneRef = useRef(-1);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
-  const finish = () => {
+  const beatStartPerfRef = useRef<number>(performance.now());
+  const revealedAtPerfRef = useRef<number | null>(null);
+  const sceneStartPerfRef = useRef<number>(performance.now());
+  const activeSceneIndexRef = useRef<number>(0);
+
+  const currentBeat = beats[playback.beatIndex] ?? beats[0];
+  const currentScene = currentBeat.scene;
+  const currentArtwork = CINEMATIC_ARTWORKS[currentScene.artworkKey];
+  const isFinalBeat = playback.beatIndex >= beats.length - 1;
+
+  // Keep latest state in refs for stable RAF & keyboard handlers
+  const playbackRef = useRef(playback);
+  playbackRef.current = playback;
+  const autoAdvanceRef = useRef(autoAdvance);
+  autoAdvanceRef.current = autoAdvance;
+  const currentBeatRef = useRef(currentBeat);
+  currentBeatRef.current = currentBeat;
+
+  const finishCinematic = useCallback(() => {
     if (completedRef.current) return;
     completedRef.current = true;
-    setFadingOut(true);
     audioEngine.stopAmbience();
-    window.setTimeout(() => {
-      onComplete();
-    }, 360);
-  };
+    onCompleteRef.current();
+  }, []);
 
-  // Current active timeline entry
-  const activeEntry = useMemo(() => {
-    for (const entry of timeline) {
-      if (elapsedSec < entry.endSec) return entry;
-    }
-    return timeline[timeline.length - 1];
-  }, [timeline, elapsedSec]);
-
+  // Reset state cleanly if cinematicId changes
   useEffect(() => {
-    audioEngine.startCinematicAmbience();
-    audioEngine.playCinematicPulse();
+    completedRef.current = false;
+    const init = createInitialPlaybackState();
+    setPlayback(init);
+    setVisibleChars(0);
+    setAutoProgress(0);
+    setCameraProgress(0);
+    setPreviousArtworkKey(null);
+    setSceneFadeIn(true);
+    beatStartPerfRef.current = performance.now();
+    revealedAtPerfRef.current = null;
+    sceneStartPerfRef.current = performance.now();
+    activeSceneIndexRef.current = 0;
+
+    const firstScene = cinematic.scenes[0];
+    if (firstScene) {
+      audioEngine.setCinematicAmbience(firstScene.theme);
+      audioEngine.playCinematicSceneCue(firstScene.theme);
+    }
+
     return () => {
       audioEngine.stopAmbience();
     };
-  }, [cinematicId]);
+  }, [cinematic]);
 
-  useEffect(() => {
-    if (activeEntry.sceneIndex !== lastSceneRef.current) {
-      lastSceneRef.current = activeEntry.sceneIndex;
-      audioEngine.playCinematicPulse();
+  const transitionToScene = useCallback(
+    (fromArtwork: CinematicArtworkKey, nextScene: CinematicSceneDef) => {
+      if (fromArtwork !== nextScene.artworkKey) {
+        setPreviousArtworkKey(fromArtwork);
+        setSceneFadeIn(false);
+        requestAnimationFrame(() => {
+          setSceneFadeIn(true);
+        });
+      }
+      sceneStartPerfRef.current = performance.now();
+      setCameraProgress(0);
+      audioEngine.setCinematicAmbience(nextScene.theme);
+      audioEngine.playCinematicSceneCue(nextScene.theme);
+    },
+    []
+  );
+
+  const advance = useCallback(() => {
+    if (completedRef.current) return;
+    const prevBeat = beats[playbackRef.current.beatIndex];
+    const result = handlePrimaryAdvance(playbackRef.current, beats);
+
+    if (result.action === 'complete') {
+      finishCinematic();
+      return;
     }
-  }, [activeEntry.sceneIndex]);
 
+    if (result.action === 'reveal_beat') {
+      setPlayback(result.nextState);
+      setVisibleChars(prevBeat.line.text.length);
+      revealedAtPerfRef.current = performance.now();
+      setAutoProgress(0);
+      return;
+    }
+
+    // Advanced to next beat
+    const nextBeat = beats[result.nextState.beatIndex];
+    beatStartPerfRef.current = performance.now();
+    revealedAtPerfRef.current = null;
+    setVisibleChars(0);
+    setAutoProgress(0);
+    setPlayback(result.nextState);
+
+    if (result.sceneChanged && nextBeat) {
+      activeSceneIndexRef.current = nextBeat.sceneIndex;
+      transitionToScene(prevBeat.scene.artworkKey, nextBeat.scene);
+    } else {
+      audioEngine.playCinematicBeatAdvance();
+    }
+  }, [beats, finishCinematic, transitionToScene]);
+
+  const stepBack = useCallback(() => {
+    if (completedRef.current) return;
+    const prevBeat = beats[playbackRef.current.beatIndex];
+    const res = handleStepBack(playbackRef.current, beats);
+    if (!res.moved) return;
+
+    const targetBeat = beats[res.nextState.beatIndex];
+    beatStartPerfRef.current = performance.now();
+    revealedAtPerfRef.current = performance.now();
+    setVisibleChars(targetBeat.line.text.length);
+    setAutoProgress(0);
+    setPlayback(res.nextState);
+
+    if (res.sceneChanged && targetBeat) {
+      activeSceneIndexRef.current = targetBeat.sceneIndex;
+      transitionToScene(prevBeat.scene.artworkKey, targetBeat.scene);
+    } else {
+      audioEngine.playCinematicBeatAdvance();
+    }
+  }, [beats, transitionToScene]);
+
+  const jumpToScene = useCallback(
+    (targetSceneIdx: number) => {
+      if (completedRef.current) return;
+      const firstBeatIdx = beats.findIndex((b) => b.sceneIndex === targetSceneIdx);
+      if (firstBeatIdx < 0) return;
+      const prevBeat = beats[playbackRef.current.beatIndex];
+      const targetBeat = beats[firstBeatIdx];
+      beatStartPerfRef.current = performance.now();
+      revealedAtPerfRef.current = null;
+      setVisibleChars(0);
+      setAutoProgress(0);
+      setPlayback({
+        beatIndex: firstBeatIdx,
+        isBeatFullyRevealed: false,
+        completed: false,
+      });
+      if (prevBeat.sceneIndex !== targetSceneIdx) {
+        activeSceneIndexRef.current = targetSceneIdx;
+        transitionToScene(prevBeat.scene.artworkKey, targetBeat.scene);
+      }
+    },
+    [beats, transitionToScene]
+  );
+
+  // Keyboard controls: Space/Enter/ArrowRight = advance, ArrowLeft = back, A = toggle auto, Esc = skip
   useEffect(() => {
-    let raf = 0;
-    const startMs = performance.now();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        finishCinematic();
+      } else if (e.code === 'Space' || e.code === 'Enter' || e.code === 'ArrowRight') {
+        e.preventDefault();
+        advance();
+      } else if (e.code === 'ArrowLeft') {
+        e.preventDefault();
+        stepBack();
+      } else if (e.code === 'KeyA') {
+        e.preventDefault();
+        setAutoAdvance((prev) => {
+          const next = !prev;
+          if (next && playbackRef.current.isBeatFullyRevealed) {
+            revealedAtPerfRef.current = performance.now();
+            setAutoProgress(0);
+          }
+          return next;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [advance, finishCinematic, stepBack]);
 
-    const tick = (now: number) => {
-      const sec = (now - startMs) / 1000;
-      setElapsedSec(sec);
+  // Unified animation loop: atmospheric canvas, gentle camera choreography, typewriter reveal & optional auto-advance
+  useEffect(() => {
+    let rafId = 0;
+    let lastPerf = performance.now();
+    const mountPerf = lastPerf;
 
+    const frame = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastPerf) / 1000));
+      lastPerf = now;
+      const elapsedSec = (now - mountPerf) / 1000;
+
+      const beat = currentBeatRef.current;
+      const pb = playbackRef.current;
+
+      // 1. Update smooth camera progress across the scene (~18s sweep)
+      const sceneElapsedSec = (now - sceneStartPerfRef.current) / 1000;
+      setCameraProgress(Math.min(1, sceneElapsedSec / 18));
+
+      // 2. Update typewriter character reveal
+      if (!pb.isBeatFullyRevealed) {
+        const beatElapsedMs = now - beatStartPerfRef.current;
+        const count = computeRevealCharCount(
+          beat.line.text,
+          beatElapsedMs,
+          DEFAULT_REVEAL_CHARS_PER_SEC
+        );
+        setVisibleChars(count);
+        if (count >= beat.line.text.length) {
+          revealedAtPerfRef.current = now;
+          setPlayback((cur) =>
+            cur.beatIndex === beat.beatIndex && !cur.isBeatFullyRevealed
+              ? { ...cur, isBeatFullyRevealed: true }
+              : cur
+          );
+        }
+      } else if (autoAdvanceRef.current) {
+        if (revealedAtPerfRef.current === null) {
+          revealedAtPerfRef.current = now;
+        }
+        const holdElapsed = now - revealedAtPerfRef.current;
+        const prog = computeAutoAdvanceProgress(holdElapsed, beat.readingHoldMs);
+        setAutoProgress(prog);
+        if (prog >= 1) {
+          advance();
+        }
+      }
+
+      // 3. Render atmospheric lighting & particles on canvas overlay
       const canvas = canvasRef.current;
       if (canvas) {
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const targetW = Math.max(320, Math.floor(canvas.clientWidth * dpr));
-        const targetH = Math.max(240, Math.floor(canvas.clientHeight * dpr));
-        if (canvas.width !== targetW || canvas.height !== targetH) {
-          canvas.width = targetW;
-          canvas.height = targetH;
-        }
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          const entry = timeline.find((e) => sec < e.endSec) ?? timeline[timeline.length - 1];
-          const sceneEntries = timeline.filter((e) => e.sceneIndex === entry.sceneIndex);
-          const sStart = sceneEntries[0]?.startSec ?? 0;
-          const sEnd = sceneEntries[sceneEntries.length - 1]?.endSec ?? totalDuration;
-          const sceneProgress = Math.max(0, Math.min(1, (sec - sStart) / Math.max(0.1, sEnd - sStart)));
-          drawSceneArtwork(
-            ctx,
-            canvas.width,
-            canvas.height,
-            entry.scene.theme,
-            sec,
-            sceneProgress,
-            entry.scene.accentColor,
-            entry.scene.secondaryColor
-          );
+        const w = canvas.clientWidth;
+        const h = canvas.clientHeight;
+        if (w > 0 && h > 0) {
+          const targetW = Math.floor(w * dpr);
+          const targetH = Math.floor(h * dpr);
+          if (canvas.width !== targetW || canvas.height !== targetH) {
+            canvas.width = targetW;
+            canvas.height = targetH;
+          }
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.save();
+            ctx.scale(dpr, dpr);
+            drawAtmosphericOverlay(
+              ctx,
+              w,
+              h,
+              beat.scene.theme,
+              beat.scene.accentColor,
+              beat.scene.secondaryColor,
+              elapsedSec,
+              dt,
+              particlesRef.current
+            );
+            ctx.restore();
+          }
         }
       }
 
-      if (sec >= totalDuration + 0.5) {
-        finish();
-        return;
-      }
-      raf = window.requestAnimationFrame(tick);
+      rafId = requestAnimationFrame(frame);
     };
 
-    raf = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(raf);
-  }, [timeline, totalDuration]);
+    rafId = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(rafId);
+  }, [advance]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'Escape' || e.code === 'Space' || e.code === 'Enter') {
-        e.preventDefault();
-        finish();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
+  const displayedText = playback.isBeatFullyRevealed
+    ? currentBeat.line.text
+    : currentBeat.line.text.slice(0, visibleChars);
 
-  const lineElapsed = Math.max(0, elapsedSec - activeEntry.startSec);
-  const lineDuration = Math.max(0.1, activeEntry.endSec - activeEntry.startSec);
-  const lineFade =
-    lineElapsed < 0.45
-      ? lineElapsed / 0.45
-      : lineDuration - lineElapsed < 0.35
-        ? Math.max(0, (lineDuration - lineElapsed) / 0.35)
-        : 1;
+  const cameraTransform = computeCameraTransform(currentScene.cameraMotion, cameraProgress);
+  const prevArtworkAsset = previousArtworkKey ? CINEMATIC_ARTWORKS[previousArtworkKey] : null;
+  const activeArtFailed = Boolean(failedArtworks[currentArtwork.key]);
+  const prevArtFailed = prevArtworkAsset ? Boolean(failedArtworks[prevArtworkAsset.key]) : true;
 
-  const progressPct = Math.min(100, (elapsedSec / Math.max(1, totalDuration)) * 100);
-  const showCrest = activeEntry.emphasis === 'final';
+  const finalCtaLabel =
+    cinematicId === 'floor100_ascension' ? 'Despertar Ascensão Infinita' : 'Adentrar as Ruínas';
 
   return (
     <div
+      className="fixed inset-0 z-50 bg-[#040307] flex flex-col justify-between overflow-hidden select-none"
       role="dialog"
       aria-modal="true"
-      aria-label={def.title}
+      aria-label={cinematic.title}
       data-testid="cinematic-sequence"
-      className={`fixed inset-0 z-50 flex flex-col justify-between bg-[#050408] select-none transition-opacity duration-300 ${
-        fadingOut ? 'opacity-0' : 'opacity-100'
-      }`}
     >
-      {/* Animated Atmospheric Canvas */}
-      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />
-
-      {/* Top Cinema Letterbox Bar */}
-      <div className="relative z-10 flex items-center justify-between px-6 sm:px-10 py-5 bg-gradient-to-b from-black/80 to-transparent">
-        <div className="flex flex-col">
-          <span className="text-[11px] uppercase tracking-[0.28em] text-[#b89b63] font-medium">
-            {def.subtitle}
-          </span>
-          <span className="font-display text-sm sm:text-base tracking-[0.14em] text-[#f3e6cc] uppercase mt-0.5">
-            {def.title}
-          </span>
-        </div>
-
-        <RpgButton
-          variant="secondary"
-          size="sm"
-          icon={<SkipIcon className="w-3.5 h-3.5" />}
-          onClick={finish}
-        >
-          Pular
-        </RpgButton>
-      </div>
-
-      {/* Center Emblem Reveal on Final Line */}
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 text-center pointer-events-none">
-        {showCrest && (
-          <div className="mb-6 flex flex-col items-center animate-fade-in">
-            <img
-              src="/assets/aistudio/Emblema_da_Masmorra_com_Espada_e_Cristal_8fabb493.png"
-              alt="Dungeon Ascension"
-              className="w-24 h-24 sm:w-28 sm:h-28 object-contain drop-shadow-[0_0_28px_rgba(227,181,92,0.45)] mb-4"
-            />
-            <h2 className="font-display text-3xl sm:text-5xl tracking-[0.18em] uppercase text-[#f7e7c4]">
-              {cinematicId === 'floor100_ascension' ? 'Ascensão Infinita' : 'Dungeon Ascension'}
-            </h2>
-            <div className="w-40 h-px bg-gradient-to-r from-transparent via-[#e3b55c] to-transparent mt-3" />
+      {/* FULL-STAGE PAINTED SCENE & CAMERA CHOREOGRAPHY */}
+      <div
+        className="absolute inset-0 overflow-hidden cursor-pointer"
+        onClick={advance}
+        aria-label="Clique para revelar ou avançar o texto"
+      >
+        {/* Outgoing painting layer for smooth crossfade */}
+        {prevArtworkAsset && (
+          <div
+            className="absolute inset-0 transition-opacity duration-700"
+            style={{
+              background: prevArtworkAsset.fallbackGradient,
+              opacity: sceneFadeIn ? 0 : 1,
+            }}
+          >
+            {!prevArtFailed && (
+              <img
+                src={prevArtworkAsset.src}
+                alt=""
+                aria-hidden="true"
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover opacity-85"
+                style={{ objectPosition: prevArtworkAsset.focalPoint }}
+              />
+            )}
           </div>
         )}
-      </div>
 
-      {/* Bottom Narration Subtitle & Cinema Progress Hairline */}
-      <div className="relative z-10 px-6 sm:px-14 pb-9 pt-12 bg-gradient-to-t from-black via-black/85 to-transparent flex flex-col items-center">
+        {/* Active painted dark-fantasy scene with choreographed camera movement */}
         <div
-          className="max-w-3xl min-h-[76px] flex items-center justify-center text-center transition-opacity duration-200"
-          style={{ opacity: Math.max(0, Math.min(1, lineFade)) }}
+          key={currentScene.id}
+          className="absolute inset-0 transition-opacity duration-700 ease-out"
+          style={{
+            background: currentArtwork.fallbackGradient,
+            opacity: sceneFadeIn ? 1 : 0,
+          }}
         >
-          <p
-            className={
-              activeEntry.emphasis === 'final'
-                ? 'font-display text-xl sm:text-3xl tracking-[0.1em] text-[#f8e3a8] leading-snug'
-                : activeEntry.emphasis === 'accent'
-                  ? 'font-display text-lg sm:text-2xl tracking-[0.06em] text-[#f4d799] leading-relaxed'
-                  : 'text-base sm:text-xl text-[#ece6da] tracking-[0.02em] leading-relaxed font-light'
-            }
-          >
-            {activeEntry.text}
-          </p>
+          {!activeArtFailed && (
+            <img
+              src={currentArtwork.src}
+              alt={currentArtwork.alt}
+              referrerPolicy="no-referrer"
+              onError={() =>
+                setFailedArtworks((prev) => ({ ...prev, [currentArtwork.key]: true }))
+              }
+              className="w-full h-full object-cover will-change-transform"
+              style={{
+                objectPosition: currentArtwork.focalPoint,
+                transform: cameraTransform,
+              }}
+            />
+          )}
         </div>
 
-        <div className="w-full max-w-2xl mt-5 flex items-center gap-4">
-          <div className="flex-1 h-[2px] bg-white/15 overflow-hidden">
+        {/* Real-time atmospheric lighting & particle overlay */}
+        <canvas
+          ref={canvasRef}
+          className="absolute inset-0 w-full h-full pointer-events-none"
+        />
+
+        {/* Cinema vignette + high-contrast top/bottom reading scrims */}
+        <div
+          className="absolute inset-0 pointer-events-none"
+          style={{
+            background:
+              'radial-gradient(ellipse at 50% 42%, rgba(4,3,7,0.04) 24%, rgba(4,3,7,0.68) 100%)',
+          }}
+        />
+        <div
+          className="absolute inset-x-0 top-0 h-36 pointer-events-none"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(4,3,7,0.92) 0%, rgba(4,3,7,0.52) 55%, rgba(4,3,7,0) 100%)',
+          }}
+        />
+        <div
+          className="absolute inset-x-0 bottom-0 h-[52%] pointer-events-none"
+          style={{
+            background:
+              'linear-gradient(0deg, rgba(4,3,7,0.98) 0%, rgba(7,5,12,0.88) 48%, rgba(7,5,12,0.34) 80%, rgba(4,3,7,0) 100%)',
+          }}
+        />
+      </div>
+
+      {/* TOP LETTERBOX BAR: ACT IDENTITY & PLAYBACK CONTROLS */}
+      <header className="relative z-10 flex items-start justify-between gap-4 px-5 sm:px-9 pt-5 sm:pt-7 pointer-events-none">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2.5 text-[11px] font-mono-num uppercase tracking-[0.24em]">
+            <span
+              className="inline-block w-2 h-2 rotate-45 shrink-0"
+              style={{
+                backgroundColor: currentScene.accentColor,
+                boxShadow: `0 0 10px ${currentScene.accentColor}`,
+              }}
+            />
+            <span style={{ color: currentScene.accentColor }} data-testid="cinematic-act-label">
+              {currentScene.actLabel}
+            </span>
+          </div>
+          <h1
+            className="font-display font-bold text-lg sm:text-2xl tracking-[0.07em] text-[#f7e7c1] mt-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]"
+            data-testid="cinematic-scene-title"
+          >
+            {currentScene.title}
+          </h1>
+          <div className="text-[11px] font-mono-num uppercase tracking-[0.16em] text-[#b4a99a] mt-0.5">
+            {currentScene.locationLabel}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 pointer-events-auto shrink-0">
+          <RpgButton
+            variant={autoAdvance ? 'gold' : 'iron'}
+            size="sm"
+            icon={
+              autoAdvance ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />
+            }
+            onClick={(e) => {
+              e.stopPropagation();
+              setAutoAdvance((prev) => {
+                const next = !prev;
+                if (next && playbackRef.current.isBeatFullyRevealed) {
+                  revealedAtPerfRef.current = performance.now();
+                  setAutoProgress(0);
+                }
+                return next;
+              });
+            }}
+            data-testid="cinematic-auto-toggle"
+          >
+            {autoAdvance ? 'Auto: Ligado' : 'Auto: Manual'}
+          </RpgButton>
+          <RpgButton
+            variant="iron"
+            size="sm"
+            icon={<SkipIcon className="w-3.5 h-3.5" />}
+            onClick={(e) => {
+              e.stopPropagation();
+              finishCinematic();
+            }}
+            data-testid="cinematic-skip-btn"
+          >
+            Pular
+          </RpgButton>
+        </div>
+      </header>
+
+      {/* BOTTOM THEATER NARRATION STAGE */}
+      <footer className="relative z-10 w-full max-w-4xl mx-auto px-4 sm:px-8 pb-6 sm:pb-8">
+        <div
+          className="relative bg-[#0a0811]/92 border border-[#c99a45]/35 shadow-[0_20px_60px_rgba(0,0,0,0.85)] overflow-hidden"
+          onClick={(e) => {
+            e.stopPropagation();
+            advance();
+          }}
+        >
+          {/* Auto-advance reading progress hairline along top edge */}
+          <div className="h-[2px] w-full bg-[#1a1524]">
             <div
-              className="h-full transition-[width] duration-100"
-              style={{ width: `${progressPct}%`, backgroundColor: activeEntry.scene.accentColor }}
+              className="h-full transition-[width] duration-75"
+              style={{
+                width: autoAdvance
+                  ? `${Math.round(autoProgress * 100)}%`
+                  : `${Math.round(((playback.beatIndex + 1) / Math.max(1, beats.length)) * 100)}%`,
+                background: `linear-gradient(90deg, ${currentScene.secondaryColor}, ${currentScene.accentColor}, #fff0bc)`,
+              }}
             />
           </div>
-          <span className="text-[11px] font-mono-num uppercase tracking-[0.2em] text-[#a79c8e] flex items-center gap-1.5">
-            <FastForwardIcon className="w-3.5 h-3.5" />
-            Esc / Espaço
-          </span>
+
+          <div className="px-5 sm:px-8 pt-5 pb-4 sm:pt-6 sm:pb-5 cursor-pointer">
+            {/* Speaker Attribution + Beat Counter */}
+            <div className="flex items-center justify-between gap-3 mb-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className="text-[11px] font-display font-bold uppercase tracking-[0.22em]"
+                  style={{ color: currentScene.accentColor }}
+                  data-testid="cinematic-speaker"
+                >
+                  {currentBeat.line.speaker ?? cinematic.title}
+                </span>
+                <span className="h-px w-8 bg-[#c99a45]/35 hidden sm:inline-block" />
+              </div>
+              <span className="text-[11px] font-mono-num uppercase tracking-[0.16em] text-[#9b9082] tabular-nums shrink-0">
+                {playback.beatIndex + 1} / {beats.length}
+              </span>
+            </div>
+
+            {/* Narration Prose */}
+            <div className="min-h-[82px] sm:min-h-[88px] flex items-center">
+              <p
+                className={
+                  currentBeat.line.emphasis === 'final'
+                    ? 'font-display font-bold text-xl sm:text-3xl tracking-[0.06em] text-[#fff0bc] leading-snug'
+                    : currentBeat.line.emphasis === 'accent'
+                      ? 'text-[16px] sm:text-[19px] font-medium text-[#f5ead4] leading-[1.7] tracking-[0.01em]'
+                      : 'text-[16px] sm:text-[18px] text-[#ded5c6] leading-[1.72]'
+                }
+                data-testid="cinematic-narration-text"
+              >
+                {displayedText}
+                {!playback.isBeatFullyRevealed && (
+                  <span
+                    className="inline-block w-[2px] h-[1em] align-[-0.12em] ml-1 animate-pulse"
+                    style={{ backgroundColor: currentScene.accentColor }}
+                  />
+                )}
+              </p>
+            </div>
+          </div>
+
+          {/* Controls & Segmented Act Navigator */}
+          <div
+            className="px-5 sm:px-8 py-3 bg-[#07050c]/95 border-t border-[#c99a45]/20 flex flex-wrap items-center justify-between gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Scene jump segments */}
+            <div
+              className="flex items-center gap-1.5"
+              role="tablist"
+              aria-label="Atos da sequência cinematográfica"
+            >
+              {cinematic.scenes.map((sc, idx) => {
+                const isCurrent = idx === currentBeat.sceneIndex;
+                const isPast = idx < currentBeat.sceneIndex;
+                return (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isCurrent}
+                    title={`${sc.actLabel} — ${sc.title}`}
+                    onClick={() => jumpToScene(idx)}
+                    className="group py-1.5 px-0.5 cursor-pointer focus:outline-none"
+                  >
+                    <span
+                      className="block h-1.5 transition-all duration-300"
+                      style={{
+                        width: isCurrent ? 30 : 14,
+                        backgroundColor: isCurrent
+                          ? currentScene.accentColor
+                          : isPast
+                            ? 'rgba(212, 166, 74, 0.55)'
+                            : 'rgba(148, 163, 184, 0.25)',
+                      }}
+                    />
+                  </button>
+                );
+              })}
+              <span className="hidden md:inline-block ml-2 text-[10px] font-mono-num uppercase tracking-[0.14em] text-[#8d8377]">
+                Espaço Avançar · ← Voltar · Esc Pular
+              </span>
+            </div>
+
+            {/* Step Back + Primary Advance */}
+            <div className="flex items-center gap-2 ml-auto">
+              <RpgButton
+                variant="ghost"
+                size="sm"
+                icon={<ChevronLeft className="w-4 h-4" />}
+                disabled={playback.beatIndex === 0}
+                onClick={stepBack}
+                data-testid="cinematic-prev-btn"
+              >
+                Anterior
+              </RpgButton>
+              <RpgButton
+                variant={isFinalBeat && playback.isBeatFullyRevealed ? 'gold' : 'arcane'}
+                size="sm"
+                onClick={advance}
+                data-testid="cinematic-next-btn"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <span>
+                    {!playback.isBeatFullyRevealed
+                      ? 'Revelar'
+                      : isFinalBeat
+                        ? finalCtaLabel
+                        : 'Avançar'}
+                  </span>
+                  <ChevronRight className="w-4 h-4" />
+                </span>
+              </RpgButton>
+            </div>
+          </div>
         </div>
-      </div>
+      </footer>
     </div>
   );
 };

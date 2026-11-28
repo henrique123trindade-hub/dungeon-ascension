@@ -157,14 +157,124 @@ export function rollRarity(luck: number, minRarity?: Rarity, rng: () => number =
   return eligible[eligible.length - 1];
 }
 
+export type SpecialMultiplierField =
+  | 'damageMult'
+  | 'attackSpeedMult'
+  | 'xpMult'
+  | 'goldMult'
+  | 'bossDamageMult';
+
 /**
- * Smooth escalating XP curve that demands real combat effort on early floors
- * while supporting level 100+ endgame scaling.
+ * Applies smooth hyperbolic diminishing returns ONLY above a linear threshold.
+ * Below linearThreshold, the value passes through at 100% (preserving early-game feel).
+ */
+export function applySoftDiminishing(rawValue: number, linearThreshold: number, decay: number): number {
+  if (rawValue <= linearThreshold) return rawValue;
+  const excess = rawValue - linearThreshold;
+  return linearThreshold + excess / (1 + excess * decay);
+}
+
+/**
+ * Stacks a special multiplier card with diminishing returns and a centralized hard cap.
+ * The first pickup (when currentMult === 1) grants 100% of its bonus; repeated picks
+ * decay smoothly so builds cannot snowball exponentially.
+ */
+export function stackSpecialMultiplier(
+  field: SpecialMultiplierField,
+  currentMult: number,
+  incomingFactor: number
+): number {
+  const cfg = BALANCE_CONFIG.multiplierStacking[field];
+  const safeCurrent = Math.max(1, Number.isFinite(currentMult) ? currentMult : 1);
+  const gain = Math.max(0, incomingFactor - 1);
+  const currentBonus = Math.max(0, safeCurrent - 1);
+  const effectiveGain = gain / (1 + currentBonus * cfg.decay);
+  return Number(Math.min(cfg.cap, safeCurrent + effectiveGain).toFixed(2));
+}
+
+/**
+ * Computes effective XP multiplier from additive XP% bonuses (cards, gear, sanctuary),
+ * special XP multiplier cards, and Ascension level with smooth diminishing returns.
+ */
+export function computeEffectiveXpMultiplier(
+  rawAdditiveXpPct: number,
+  cardXpMult: number,
+  ascensionLevel: number
+): number {
+  const x = BALANCE_CONFIG.xp;
+  const safeAdd = Math.max(0, Number.isFinite(rawAdditiveXpPct) ? rawAdditiveXpPct : 0);
+  const effAddMult = 1 + x.additiveMaxBonus * (safeAdd / (safeAdd + x.additiveSoftCap));
+  const effCardMult = Math.min(BALANCE_CONFIG.multiplierStacking.xpMult.cap, Math.max(1, cardXpMult));
+  const safeAsc = Math.max(0, ascensionLevel);
+  const ascMult = 1 + Math.min(x.ascensionXpMaxBonus, safeAsc * x.ascensionXpPerRank);
+
+  const rawTotal = effAddMult * effCardMult * ascMult;
+  const ceiling = x.maxTotalXpMultBase + safeAsc * x.maxTotalXpMultPerAsc;
+  const excess = Math.max(0, rawTotal - 1);
+  const maxExcess = Math.max(0.5, ceiling - 1);
+  const softened = 1 + maxExcess * (excess / (excess + maxExcess * x.totalXpSoftnessRatio));
+  return Number(softened.toFixed(2));
+}
+
+/**
+ * Smooth escalating XP curve that preserves Levels 1-5 early pacing while
+ * demanding meaningful combat effort across mid and endgame levels (Lv 12-100+).
  */
 export function xpForLevel(level: number): number {
   const lv = Math.max(1, Math.floor(level));
   const c = BALANCE_CONFIG.xp;
-  return Math.round(c.baseXp + c.linearPerLevel * (lv - 1) + c.curveCoef * Math.pow(lv - 1, c.curveExp));
+  const d = lv - 1;
+  const base = c.baseXp + c.linearPerLevel * d + c.curveCoef * Math.pow(d, c.curveExp);
+  const midExcess = Math.max(0, lv - c.midTierStartLevel);
+  const mid = midExcess > 0 ? c.midTierCoef * Math.pow(midExcess, c.midTierExp) : 0;
+  return Math.round(base + mid);
+}
+
+/**
+ * Centralized floor-clear XP bonus.
+ */
+export function computeFloorClearXp(floor: number): number {
+  const f = Math.max(1, Math.floor(floor));
+  const c = BALANCE_CONFIG.xp;
+  return Math.round(
+    c.floorClearBase + f * c.floorClearPerFloor + Math.pow(f, c.floorClearCurveExp) * c.floorClearCurveCoef
+  );
+}
+
+/**
+ * Centralized monster XP calculation decoupled from gold reward scaling and
+ * attenuated by room enemy crowd density so deeper rooms with 30-44 enemies
+ * don't cause runaway multi-level-up explosions.
+ */
+export function computeEnemyXpValue(
+  baseXpValue: number,
+  floor: number,
+  ascensionLevel: number,
+  isElite: boolean,
+  floorXpMult = 1
+): number {
+  const scale = getEnemyScaling(floor, ascensionLevel);
+  const eliteMult = isElite ? BALANCE_CONFIG.xp.eliteXpMult : 1;
+  return Math.max(1, Math.round(baseXpValue * scale.xpScale * eliteMult * Math.max(0.5, floorXpMult)));
+}
+
+/**
+ * Centralized boss XP calculation scaled smoothly for milestone & mega-boss fights.
+ */
+export function computeBossXpValue(floor: number, ascensionLevel: number, isMegaBoss: boolean): number {
+  const f = Math.max(1, Math.floor(floor));
+  const asc = Math.max(0, ascensionLevel);
+  const block = Math.floor((f - 1) / 10);
+  const mod = getInfiniteModifierForFloor(f);
+  const x = BALANCE_CONFIG.xp;
+  const bossScale =
+    (1 +
+      (f - 1) * x.bossXpLinear +
+      Math.pow(f - 1, x.bossXpCurveExp) * x.bossXpCurveCoef +
+      block * x.bossXpBiomeStep) *
+    (1 + asc * x.bossXpAscensionPerRank) *
+    (mod ? Math.sqrt(mod.rewardMult) : 1);
+  return Math.max(1, Math.round(x.bossBaseXp * bossScale * (isMegaBoss ? x.megaBossXpMult : 1)));
 }
 
 export interface FloorWavePlan {
@@ -263,17 +373,29 @@ export function getEnemyScaling(floor: number, ascensionLevel: number) {
   const block = Math.floor((f - 1) / 10);
   const mod = getInfiniteModifierForFloor(f);
   const e = BALANCE_CONFIG.enemies;
+  const x = BALANCE_CONFIG.xp;
   const post100Boost = f > 100 ? Math.pow(1.036, f - 100) : 1;
 
+  // Mid/late parity terms are strictly 0 on Floors 1-10 so early-game feel stays identical
+  const midHpF = Math.max(0, f - e.hpMidStartFloor);
+  const midDmgF = Math.max(0, f - e.dmgMidStartFloor);
+
   const hpScale =
-    (e.hpBase + (f - 1) * e.hpLinear + Math.pow(f - 1, e.hpCurveExp) * e.hpCurveCoef) *
+    (e.hpBase +
+      (f - 1) * e.hpLinear +
+      Math.pow(f - 1, e.hpCurveExp) * e.hpCurveCoef +
+      Math.pow(midHpF, e.hpMidCurveExp) * e.hpMidCurveCoef) *
     (1 + block * e.hpBiomeBlockStep) *
     post100Boost *
     (1 + asc * 0.26) *
     (mod ? mod.enemyHpMult : 1);
 
   const damageScale =
-    (e.dmgBase + (f - 1) * e.dmgLinear + Math.pow(f - 1, e.dmgCurveExp) * e.dmgCurveCoef) *
+    (e.dmgBase +
+      (f - 1) * e.dmgLinear +
+      Math.pow(f - 1, e.dmgCurveExp) * e.dmgCurveCoef +
+      midDmgF * e.dmgMidLinear +
+      Math.pow(midDmgF, e.dmgMidCurveExp) * e.dmgMidCurveCoef) *
     (1 + block * e.dmgBiomeBlockStep) *
     (f > 100 ? Math.pow(1.024, f - 100) : 1) *
     (1 + asc * 0.18) *
@@ -283,18 +405,36 @@ export function getEnemyScaling(floor: number, ascensionLevel: number) {
     e.speedCap,
     (e.speedBase + (f - 1) * e.speedPerFloor + block * e.speedBiomeBlockStep) * (mod ? mod.enemySpeedMult : 1)
   );
+  const attackCadenceScale = Math.min(
+    e.cadenceCap,
+    1 + Math.max(0, f - e.cadenceStartFloor) * e.cadencePerFloor + (mod ? (mod.enemySpeedMult - 1) * 0.4 : 0)
+  );
   const resistance = Math.min(
     e.resistanceCap,
     Math.max(0, (f - e.resistanceStartFloor) * e.resistancePerFloor)
   );
   const rewardScale = (1 + (f - 1) * 0.17 + block * 0.08) * (1 + asc * 0.4) * (mod ? mod.rewardMult : 1);
 
+  // Per-enemy XP scale attenuated by room enemy count so dense mid/late rooms stay paced
+  const floorCount = getFloorEnemyCount(f, false);
+  const crowdFactor = Math.pow(x.crowdRefEnemies / Math.max(x.crowdRefEnemies, floorCount), x.crowdXpExponent);
+  const xpScale =
+    (1 +
+      (f - 1) * x.enemyXpLinear +
+      Math.pow(f - 1, x.enemyXpCurveExp) * x.enemyXpCurveCoef +
+      block * x.enemyXpBiomeStep) *
+    crowdFactor *
+    (1 + asc * x.enemyXpAscensionPerRank) *
+    (mod ? Math.sqrt(mod.rewardMult) : 1);
+
   return {
     hpScale,
     damageScale,
     speedScale,
+    attackCadenceScale,
     resistance,
     rewardScale,
+    xpScale,
   };
 }
 
@@ -462,23 +602,47 @@ export function computePlayerStats(params: {
   const sangueLv = params.skills.sangue_colorado ?? 0;
   const sangueBonus = computeSangueColoradoBonus(params.hpRatio ?? 1, sangueLv);
 
+  const effectiveMaxHpPct = applySoftDiminishing(
+    params.mods.maxHpPct + permHpPct,
+    pb.maxHpPctLinearThreshold,
+    pb.maxHpPctDecay
+  );
   const maxHp = Math.max(
     40,
     Math.round(
       (base.maxHp + levelHpFlat + eqHpFlat) *
-        (1 + params.mods.maxHpPct + permHpPct) *
+        Math.max(0.35, 1 + effectiveMaxHpPct) *
         evoHpMult *
         (1 + params.ascensionLevel * 0.25)
     )
   );
 
+  // Soft diminishing returns on stacked % bonuses above early-game thresholds
+  const effectiveDamagePct = applySoftDiminishing(
+    params.mods.damagePct + eqDamagePct + permDamagePct + sangueBonus.damagePct,
+    pb.damagePctLinearThreshold,
+    pb.damagePctDecay
+  );
+  const cappedDamageMult = Math.min(BALANCE_CONFIG.multiplierStacking.damageMult.cap, Math.max(1, params.mods.damageMult));
+  const cappedAttackSpeedMult = Math.min(
+    BALANCE_CONFIG.multiplierStacking.attackSpeedMult.cap,
+    Math.max(1, params.mods.attackSpeedMult)
+  );
+  const cappedBossDamageMult = Math.min(
+    BALANCE_CONFIG.multiplierStacking.bossDamageMult.cap,
+    Math.max(1, params.mods.bossDamageMult)
+  );
+
+  // Base class damage gets full levelDamageScale; weapon flat damage already scales by floor/rarity so it receives eqFlatLevelShare
+  const scaledBaseAndWeapon =
+    base.damage * levelDamageScale + eqDamageFlat * (1 + (levelDamageScale - 1) * pb.eqFlatLevelShare);
+
   const damage = Math.max(
     5,
     Math.round(
-      (base.damage + eqDamageFlat) *
-        levelDamageScale *
-        (1 + params.mods.damagePct + eqDamagePct + permDamagePct + sangueBonus.damagePct) *
-        params.mods.damageMult *
+      scaledBaseAndWeapon *
+        Math.max(0.25, 1 + effectiveDamagePct) *
+        cappedDamageMult *
         evoDamageMult *
         asc.powerMult *
         furyDamageMult *
@@ -487,17 +651,14 @@ export function computePlayerStats(params: {
     )
   );
 
+  const effectiveAspdPct = applySoftDiminishing(
+    params.mods.attackSpeedPct + eqAttackSpeedPct + evoAspdBonus + furyAspdBonus + primateAspdBonus + beiraAspdBonus,
+    pb.attackSpeedPctLinearThreshold,
+    pb.attackSpeedPctDecay
+  );
   const attackSpeed = Math.min(
-    8.5,
-    base.attackSpeed *
-      (1 +
-        params.mods.attackSpeedPct +
-        eqAttackSpeedPct +
-        evoAspdBonus +
-        furyAspdBonus +
-        primateAspdBonus +
-        beiraAspdBonus) *
-      params.mods.attackSpeedMult
+    pb.maxAttackSpeed,
+    base.attackSpeed * Math.max(0.4, 1 + effectiveAspdPct) * cappedAttackSpeedMult
   );
 
   const moveSpeed = Math.min(
@@ -517,7 +678,13 @@ export function computePlayerStats(params: {
       sangueBonus.critBonus
   );
 
-  const critDamage = base.critDamage + params.mods.critDamage + eqCritDamage;
+  const rawCritDamage = base.critDamage + params.mods.critDamage + eqCritDamage;
+  const critDamage = Number(
+    Math.min(
+      pb.maxCritDamage,
+      applySoftDiminishing(rawCritDamage, pb.critDamageSoftStart, pb.critDamageDecay)
+    ).toFixed(2)
+  );
   const armor = Math.round(base.armor + params.mods.armorFlat + eqArmor + permArmor);
   const armorDr = Math.min(pb.maxDamageReduction, armor / (armor + pb.armorSoftCap));
   const combinedDr = 1 - (1 - armorDr) * (1 - immortalSpiritDrBonus) * (1 - muralhaDrBonus);
@@ -526,11 +693,16 @@ export function computePlayerStats(params: {
   const lifeSteal = Math.min(pb.maxLifeSteal, params.mods.lifeSteal + eqLifeSteal + vampiricBonus + lifeDrainPassive);
   const range = Math.round(base.range * (1 + params.mods.rangePct));
   const cooldownReduction = Math.min(0.55, params.mods.cooldownReduction + eqCdr);
-  const projectiles = Math.min(10, base.projectiles + params.mods.extraProjectiles);
-  const piercing = params.mods.piercing;
+  const projectiles = Math.min(pb.maxProjectiles, base.projectiles + params.mods.extraProjectiles);
+  const piercing = Math.min(pb.maxPiercing, params.mods.piercing);
   const luck = Math.round(params.mods.luck + eqLuck + permLuck + asc.luckBonus);
-  const xpMultiplier = (1 + params.mods.xpGainPct + eqXpPct + permXpPct) * params.mods.xpMult * asc.crystalXpMult;
-  const goldMultiplier = (1 + params.mods.goldGainPct + permGoldPct) * params.mods.goldMult;
+  const xpMultiplier = computeEffectiveXpMultiplier(
+    params.mods.xpGainPct + eqXpPct + permXpPct,
+    params.mods.xpMult,
+    params.ascensionLevel
+  );
+  const cappedGoldMult = Math.min(BALANCE_CONFIG.multiplierStacking.goldMult.cap, Math.max(1, params.mods.goldMult));
+  const goldMultiplier = Number(((1 + params.mods.goldGainPct + permGoldPct) * cappedGoldMult).toFixed(2));
 
   return {
     maxHp,
@@ -550,9 +722,9 @@ export function computePlayerStats(params: {
     luck,
     xpMultiplier,
     goldMultiplier,
-    bossDamageMult: params.mods.bossDamageMult,
-    damageMult: params.mods.damageMult,
-    attackSpeedMult: params.mods.attackSpeedMult,
+    bossDamageMult: cappedBossDamageMult,
+    damageMult: cappedDamageMult,
+    attackSpeedMult: cappedAttackSpeedMult,
   };
 }
 
@@ -668,10 +840,10 @@ const STAT_TEMPLATES: StatUpgradeTemplate[] = [
     key: 'xp',
     title: 'Mente Iluminada',
     unit: '%',
-    baseValue: 18,
+    baseValue: BALANCE_CONFIG.xp.xpCardBaseValuePct,
     apply: (v) => ({
       delta: { xpGainPct: v / 100 },
-      desc: `+${Math.round(v)}% de experiência adquirida.`,
+      desc: `+${Math.round(v)}% de experiência adquirida (com retornos decrescentes em acúmulos altos).`,
     }),
   },
   {
@@ -732,6 +904,8 @@ const STAT_TEMPLATES: StatUpgradeTemplate[] = [
   },
 ];
 
+const MS = BALANCE_CONFIG.multiplierStacking;
+
 const SPECIAL_MULTIPLIERS: Array<{
   id: string;
   minRarity: Rarity;
@@ -739,68 +913,68 @@ const SPECIAL_MULTIPLIERS: Array<{
   title: string;
   subtitle: string;
   desc: string;
-  field: 'damageMult' | 'attackSpeedMult' | 'xpMult' | 'goldMult' | 'bossDamageMult';
+  field: SpecialMultiplierField;
   factor: number;
 }> = [
   {
     id: 'mult_dmg_15',
     minRarity: 'epic',
     minPlayerLevel: BALANCE_CONFIG.multiplierGates.combatMinorMinLevel,
-    title: 'Decreto de Poder (Dano ×1.35)',
+    title: `Decreto de Poder (Dano ×${MS.damageMult.minorFactor})`,
     subtitle: 'Multiplicador Especial',
-    desc: 'Multiplica permanentemente seu dano total desta expedição por 1,35x.',
+    desc: `Eleva seu multiplicador de dano em +${Math.round((MS.damageMult.minorFactor - 1) * 100)}% (com retorno decrescente ao acumular).`,
     field: 'damageMult',
-    factor: 1.35,
+    factor: MS.damageMult.minorFactor,
   },
   {
     id: 'mult_aspd_15',
     minRarity: 'epic',
     minPlayerLevel: BALANCE_CONFIG.multiplierGates.combatMinorMinLevel,
-    title: 'Frenesi Temporal (Vel. Ataque ×1.35)',
+    title: `Frenesi Temporal (Vel. Ataque ×${MS.attackSpeedMult.factor})`,
     subtitle: 'Multiplicador Especial',
-    desc: 'Multiplica permanentemente sua velocidade de ataque por 1,35x.',
+    desc: `Eleva seu multiplicador de velocidade de ataque em +${Math.round((MS.attackSpeedMult.factor - 1) * 100)}% (com retorno decrescente ao acumular).`,
     field: 'attackSpeedMult',
-    factor: 1.35,
+    factor: MS.attackSpeedMult.factor,
   },
   {
     id: 'mult_xp_2',
     minRarity: 'rare',
     minPlayerLevel: BALANCE_CONFIG.multiplierGates.utilityMinLevel,
-    title: 'Grimório da Ascensão (EXP ×1.75)',
+    title: `Grimório da Ascensão (EXP ×${MS.xpMult.factor})`,
     subtitle: 'Multiplicador Especial',
-    desc: 'Multiplica toda a experiência ganha até o fim da expedição por 1,75x.',
+    desc: `Eleva o ganho de experiência em +${Math.round((MS.xpMult.factor - 1) * 100)}% (com retorno decrescente ao acumular).`,
     field: 'xpMult',
-    factor: 1.75,
+    factor: MS.xpMult.factor,
   },
   {
     id: 'mult_gold_2',
     minRarity: 'rare',
     minPlayerLevel: BALANCE_CONFIG.multiplierGates.utilityMinLevel,
-    title: 'Coroa da Cobiça (Ouro ×1.85)',
+    title: `Coroa da Cobiça (Ouro ×${MS.goldMult.factor})`,
     subtitle: 'Multiplicador Especial',
-    desc: 'Multiplica todo o ouro obtido em monstros, chefes e baús por 1,85x.',
+    desc: `Eleva o ouro obtido em monstros, chefes e baús em +${Math.round((MS.goldMult.factor - 1) * 100)}%.`,
     field: 'goldMult',
-    factor: 1.85,
+    factor: MS.goldMult.factor,
   },
   {
     id: 'mult_boss_2',
     minRarity: 'epic',
     minPlayerLevel: BALANCE_CONFIG.multiplierGates.combatMinorMinLevel,
-    title: 'Selo Matador de Chefes (×1.75 vs Chefes)',
+    title: `Selo Matador de Chefes (×${MS.bossDamageMult.factor} vs Chefes)`,
     subtitle: 'Multiplicador Especial',
-    desc: 'Multiplica todo o dano causado contra Mini-Bosses e Chefes Ancestrais por 1,75x.',
+    desc: `Eleva o dano contra Mini-Bosses e Chefes Ancestrais em +${Math.round((MS.bossDamageMult.factor - 1) * 100)}% (com retorno decrescente ao acumular).`,
     field: 'bossDamageMult',
-    factor: 1.75,
+    factor: MS.bossDamageMult.factor,
   },
   {
     id: 'mult_dmg_2',
     minRarity: 'legendary',
     minPlayerLevel: BALANCE_CONFIG.multiplierGates.combatMajorMinLevel,
-    title: 'Despertar do Soberano (Dano ×1.75)',
+    title: `Despertar do Soberano (Dano ×${MS.damageMult.majorFactor})`,
     subtitle: 'Multiplicador Lendário',
-    desc: 'Eleva exponencialmente todo o dano do personagem nesta expedição em 1,75x.',
+    desc: `Eleva fortemente o multiplicador de dano em +${Math.round((MS.damageMult.majorFactor - 1) * 100)}% (com retorno decrescente ao acumular).`,
     field: 'damageMult',
-    factor: 1.75,
+    factor: MS.damageMult.majorFactor,
   },
 ];
 
@@ -809,6 +983,7 @@ export function generateLevelUpOptions(params: {
   currentSkills: Partial<Record<SkillId, number>>;
   playerLevel?: number;
   classId?: ClassId;
+  currentMods?: StatModifiers;
   rng?: () => number;
 }): UpgradeOption[] {
   const rng = params.rng ?? Math.random;
@@ -838,23 +1013,35 @@ export function generateLevelUpOptions(params: {
 
     if (wantMultiplier) {
       const rarityIdx = RARITY_ORDER.indexOf(rarity);
-      const candidates = SPECIAL_MULTIPLIERS.filter(
-        (m) =>
-          RARITY_ORDER.indexOf(m.minRarity) <= rarityIdx &&
-          playerLevel >= m.minPlayerLevel &&
-          !usedIds.has(m.id)
-      );
+      const candidates = SPECIAL_MULTIPLIERS.filter((m) => {
+        if (RARITY_ORDER.indexOf(m.minRarity) > rarityIdx) return false;
+        if (playerLevel < m.minPlayerLevel) return false;
+        if (usedIds.has(m.id)) return false;
+        // Avoid offering a multiplier card that is already at its hard cap
+        if (params.currentMods) {
+          const cap = BALANCE_CONFIG.multiplierStacking[m.field].cap;
+          if (params.currentMods[m.field] >= cap - 0.01) return false;
+        }
+        return true;
+      });
       if (candidates.length > 0) {
         const pick = candidates[Math.floor(rng() * candidates.length)];
         usedIds.add(pick.id);
-        const boostedFactor = rarity === 'mythic' ? Number((pick.factor * 1.18).toFixed(2)) : pick.factor;
+        const boostedFactor =
+          rarity === 'mythic'
+            ? Number((1 + (pick.factor - 1) * BALANCE_CONFIG.multiplierStacking.mythicFactorBoost).toFixed(2))
+            : pick.factor;
+        const currentVal = params.currentMods ? params.currentMods[pick.field] : 1;
+        const projectedVal = stackSpecialMultiplier(pick.field, currentVal, boostedFactor);
+        const stackedNote =
+          currentVal > 1 ? ` Atual ×${currentVal.toFixed(2)} → ×${projectedVal.toFixed(2)}.` : '';
         options.push({
           id: `${pick.id}_${i}`,
           kind: 'multiplier',
           rarity,
           title: rarity === 'mythic' ? `${pick.title.replace(/×[\d.]+/, `×${boostedFactor}`)}` : pick.title,
           subtitle: pick.subtitle,
-          description: pick.desc,
+          description: `${pick.desc}${stackedNote}`,
           multDelta: { field: pick.field, factor: boostedFactor },
         });
         continue;
@@ -992,7 +1179,10 @@ export function generateEquipmentItem(params: {
   const rarity = rollRarity(params.luck, params.minRarity, rng);
   const slot = params.slot ?? EQUIPMENT_SLOTS[Math.floor(rng() * EQUIPMENT_SLOTS.length)];
   const rm = RARITY_META[rarity].statMult;
-  const floorScale = 1 + (Math.max(1, params.floor) - 1) * 0.16;
+  const fDepth = Math.max(0, Math.max(1, params.floor) - 1);
+  const eqCfg = BALANCE_CONFIG.equipment;
+  const floorScale =
+    1 + fDepth * eqCfg.floorScaleLinear + Math.pow(fDepth, eqCfg.floorScaleCurveExp) * eqCfg.floorScaleCurveCoef;
 
   const baseNames = SLOT_BASE_NAMES[slot];
   const prefixes = RARITY_PREFIX[rarity];
@@ -1103,6 +1293,71 @@ export function getEquipmentPowerScore(item: EquipmentItem): number {
   if (s.xpGainPct) score += s.xpGainPct * 90;
   if (item.specialEffect) score += 45;
   return Math.round(score);
+}
+
+export interface BestEquipmentUpgrade {
+  slot: EquipmentSlot;
+  item: EquipmentItem;
+  currentScore: number;
+  newScore: number;
+  delta: number;
+}
+
+/**
+ * Finds the best eligible equipment upgrade from the backpack for each slot,
+ * respecting item level requirements and selecting strictly stronger items
+ * (or filling empty slots).
+ */
+export function findBestEquipmentUpgrades(
+  inventory: EquipmentItem[],
+  equipped: Partial<Record<EquipmentSlot, EquipmentItem>>,
+  playerLevel: number
+): BestEquipmentUpgrade[] {
+  const upgrades: BestEquipmentUpgrade[] = [];
+
+  for (const slot of EQUIPMENT_SLOTS) {
+    const current = equipped[slot];
+    const currentScore = current ? getEquipmentPowerScore(current) : 0;
+
+    let bestItem: EquipmentItem | null = null;
+    let bestScore = currentScore;
+
+    for (const candidate of inventory) {
+      if (candidate.slot !== slot) continue;
+      if (candidate.requiredLevel > playerLevel) continue;
+
+      const score = getEquipmentPowerScore(candidate);
+      const isBetter = !current
+        ? bestItem === null || score > bestScore
+        : score > bestScore;
+
+      if (isBetter) {
+        bestItem = candidate;
+        bestScore = score;
+      } else if (bestItem && score === bestScore) {
+        const candRarity = RARITY_ORDER.indexOf(candidate.rarity);
+        const bestRarity = RARITY_ORDER.indexOf(bestItem.rarity);
+        if (
+          candRarity > bestRarity ||
+          (candRarity === bestRarity && candidate.upgradeLevel > bestItem.upgradeLevel)
+        ) {
+          bestItem = candidate;
+        }
+      }
+    }
+
+    if (bestItem) {
+      upgrades.push({
+        slot,
+        item: bestItem,
+        currentScore,
+        newScore: bestScore,
+        delta: bestScore - currentScore,
+      });
+    }
+  }
+
+  return upgrades;
 }
 
 export interface DungeonLayout {
