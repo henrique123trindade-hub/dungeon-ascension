@@ -1,20 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
-  AlertCircle,
-  Check,
-  CheckCircle2,
-  Eye,
-  EyeOff,
-  KeyRound,
-  Loader2,
-  Mail,
-  RefreshCw,
-  ShieldCheck,
-  UserPlus,
-  X,
-} from 'lucide-react';
-import {
   evaluatePasswordStrength,
   PLAYER_AVATARS,
   suggestUsernameFromEmailOrName,
@@ -31,7 +17,26 @@ import {
   translateAuthError,
 } from '../game/systems/cloudSaveService';
 import type { AvatarId, SaveData } from '../game/types';
+import {
+  CheckIcon,
+  EyeToggleIcon,
+  KeySigilIcon,
+  MailScrollIcon,
+  ProfileIcon,
+  RefreshSigilIcon,
+  ShieldCrestIcon,
+  SpinnerSigilIcon,
+  WarningIcon,
+} from './Icons';
 import { PlayerAvatarBadge } from './PlayerAvatarBadge';
+import {
+  RpgButton,
+  RpgModalShell,
+  RpgPanel,
+  RpgSectionLabel,
+  RpgTabBar,
+  type RpgTabItem,
+} from './ui/RpgPrimitives';
 
 export type AuthModalStep =
   | 'login'
@@ -157,7 +162,6 @@ export function AuthModal({
     setBusy(true);
     try {
       await signInWithGooglePopup();
-      // App's onAuthStateChanged listener drives next step (chooseUsername / migrateLocal / close)
     } catch (err) {
       setError(translateAuthError(err));
     } finally {
@@ -336,509 +340,265 @@ export function AuthModal({
     (a) => !a.secretClassId || localSave.unlockedSecretClasses.includes(a.secretClassId)
   );
 
+  const stepTitle =
+    step === 'login'
+      ? 'Entrar na Conta'
+      : step === 'register'
+        ? 'Criar Conta'
+        : step === 'forgot'
+          ? 'Recuperar Senha'
+          : step === 'verifyEmail'
+            ? 'Verificar E-mail'
+            : step === 'chooseUsername'
+              ? 'Escolha seu Nome'
+              : 'Sincronizar Progresso';
+
+  const stepSubtitle =
+    step === 'login'
+      ? 'Salve seu progresso na nuvem entre dispositivos'
+      : step === 'register'
+        ? 'Conta própria independente para Dungeon Ascension'
+        : step === 'forgot'
+          ? 'Enviaremos um link seguro de redefinição'
+          : step === 'verifyEmail'
+            ? 'Confirme seu endereço para ativar o salvamento'
+            : step === 'chooseUsername'
+              ? 'Defina sua identidade única na masmorra'
+              : 'Encontramos progresso salvo neste navegador';
+
+  const authTabs: Array<RpgTabItem<'login' | 'register'>> = [
+    {
+      id: 'login',
+      label: 'Entrar',
+      icon: <ProfileIcon className="w-4 h-4" />,
+      testId: 'auth-tab-login',
+    },
+    {
+      id: 'register',
+      label: 'Criar Conta',
+      icon: <ShieldCrestIcon className="w-4 h-4" />,
+      testId: 'auth-tab-register',
+    },
+  ];
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/84 p-4 sm:p-6">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Conta Dungeon Ascension"
-        data-testid="auth-modal"
-        className="dark-panel animate-modal-enter w-full max-w-md max-h-[92vh] flex flex-col overflow-hidden"
-      >
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#d4a64a]/25 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <img
-              src="/assets/aistudio/Emblema_da_Masmorra_com_Espada_e_Cristal_8fabb493.png"
-              alt="Emblema Dungeon Ascension"
-              referrerPolicy="no-referrer"
-              className="w-9 h-9 object-contain shrink-0 border border-[#d4a64a]/40 bg-[#120f19] p-0.5"
-            />
-            <div className="min-w-0">
-              <h2 className="font-display text-lg font-bold text-[#f3e3be] tracking-wider truncate">
-                {step === 'login' && 'Entrar na Conta'}
-                {step === 'register' && 'Criar Conta'}
-                {step === 'forgot' && 'Recuperar Senha'}
-                {step === 'verifyEmail' && 'Verificar E-mail'}
-                {step === 'chooseUsername' && 'Escolha seu Nome'}
-                {step === 'migrateLocal' && 'Sincronizar Progresso'}
-              </h2>
-              <p className="text-xs text-[#9c9487] truncate">
-                {step === 'login' && 'Salve seu progresso na nuvem entre dispositivos'}
-                {step === 'register' && 'Conta própria independente para Dungeon Ascension'}
-                {step === 'forgot' && 'Enviaremos um link seguro de redefinição'}
-                {step === 'verifyEmail' && 'Confirme seu endereço para ativar o salvamento'}
-                {step === 'chooseUsername' && 'Defina sua identidade única na masmorra'}
-                {step === 'migrateLocal' && 'Encontramos progresso salvo neste navegador'}
-              </p>
-            </div>
-          </div>
-          {canDismiss && (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Fechar janela de conta"
-              className="p-1.5 text-[#9c9487] hover:text-white border border-white/15 hover:border-white/35 transition-colors cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
-        </div>
+    <RpgModalShell
+      title={stepTitle}
+      subtitle={stepSubtitle}
+      icon={
+        <img
+          src="/assets/aistudio/Emblema_da_Masmorra_com_Espada_e_Cristal_8fabb493.png"
+          alt="Emblema Dungeon Ascension"
+          referrerPolicy="no-referrer"
+          className="w-8 h-8 object-contain"
+        />
+      }
+      ariaLabel="Conta Dungeon Ascension"
+      testId="auth-modal"
+      maxWidthClass="max-w-lg"
+      heightClass="max-h-[92vh]"
+      zIndexClass="z-50"
+      onClose={canDismiss ? onClose : undefined}
+    >
+      {/* Mode Tabs (only on login/register) */}
+      {(step === 'login' || step === 'register') && (
+        <RpgTabBar
+          tabs={authTabs}
+          activeTab={step}
+          onSelect={(next) => {
+            setStep(next);
+            setError(null);
+            setNotice(null);
+          }}
+          ariaLabel="Modo de Autenticação"
+        />
+      )}
 
-        {/* Mode Tabs (only on login/register) */}
-        {(step === 'login' || step === 'register') && (
-          <div className="grid grid-cols-2 border-b border-white/10 bg-[#110f17] shrink-0">
-            <button
-              type="button"
-              data-testid="auth-tab-login"
-              onClick={() => {
-                setStep('login');
-                setError(null);
-                setNotice(null);
-              }}
-              className={`py-2.5 text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                step === 'login'
-                  ? 'text-[#f8e3a8] bg-[#1a1624] border-b-2 border-[#d4a64a]'
-                  : 'text-[#9c9487] hover:text-[#e8e3d9]'
-              }`}
-            >
-              Entrar
-            </button>
-            <button
-              type="button"
-              data-testid="auth-tab-register"
-              onClick={() => {
-                setStep('register');
-                setError(null);
-                setNotice(null);
-              }}
-              className={`py-2.5 text-xs font-semibold uppercase tracking-wider transition-colors cursor-pointer ${
-                step === 'register'
-                  ? 'text-[#f8e3a8] bg-[#1a1624] border-b-2 border-[#d4a64a]'
-                  : 'text-[#9c9487] hover:text-[#e8e3d9]'
-              }`}
-            >
-              Criar Conta
-            </button>
-          </div>
-        )}
-
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto custom-scroll p-6 space-y-4">
-          {error && (
+      {/* Body */}
+      <div className="flex-1 overflow-y-auto custom-scroll p-5 sm:p-6 space-y-4">
+        {error && (
+          <RpgPanel bezel="crimson" chamfer="xs" innerClassName="px-3.5 py-2.5">
             <div
               role="alert"
               data-testid="auth-error"
-              className="flex items-start gap-2.5 px-3.5 py-2.5 bg-[#241216] border border-[#ef4444]/55 text-xs text-[#fecaca] leading-relaxed"
+              className="flex items-start gap-2.5 text-xs text-[#fecaca] leading-relaxed"
             >
-              <AlertCircle className="w-4 h-4 text-[#f87171] shrink-0 mt-0.5" />
+              <WarningIcon className="w-4 h-4 text-[#f87171] shrink-0 mt-0.5" />
               <span>{error}</span>
             </div>
-          )}
+          </RpgPanel>
+        )}
 
-          {notice && (
+        {notice && (
+          <RpgPanel bezel="gold" chamfer="xs" innerClassName="px-3.5 py-2.5">
             <div
               role="status"
               data-testid="auth-notice"
-              className="flex items-start gap-2.5 px-3.5 py-2.5 bg-[#162217] border border-[#22c55e]/50 text-xs text-[#bbf7d0] leading-relaxed"
+              className="flex items-start gap-2.5 text-xs text-[#dcfce7] leading-relaxed"
             >
-              <CheckCircle2 className="w-4 h-4 text-[#4ade80] shrink-0 mt-0.5" />
+              <CheckIcon className="w-4 h-4 text-[#4ade80] shrink-0 mt-0.5" />
               <span>{notice}</span>
             </div>
-          )}
+          </RpgPanel>
+        )}
 
-          {/* LOGIN STEP */}
-          {step === 'login' && (
-            <>
-              <button
-                type="button"
-                data-testid="auth-google-btn"
-                disabled={busy}
-                onClick={handleGoogleSignIn}
-                className="w-full py-2.5 px-4 bg-[#1c1926] hover:bg-[#262235] disabled:opacity-60 text-[#f8f3e8] text-sm font-medium border border-[#d4a64a]/45 hover:border-[#d4a64a]/80 transition-colors cursor-pointer flex items-center justify-center gap-2.5"
-              >
-                <GoogleMark />
-                <span>Entrar com Google</span>
-              </button>
+        {/* LOGIN STEP */}
+        {step === 'login' && (
+          <>
+            <RpgButton
+              variant="secondary"
+              size="md"
+              fullWidth
+              data-testid="auth-google-btn"
+              disabled={busy}
+              icon={<GoogleMark />}
+              onClick={handleGoogleSignIn}
+            >
+              Entrar com Google
+            </RpgButton>
 
-              <div className="flex items-center gap-3 text-[11px] text-[#7a7267]">
-                <span className="flex-1 h-px bg-white/10" />
-                <span>ou entre com e-mail e senha</span>
-                <span className="flex-1 h-px bg-white/10" />
-              </div>
+            <div className="flex items-center gap-3 text-[11px] text-[#8d8479]">
+              <span className="flex-1 h-px bg-[#c99a45]/25" />
+              <span>ou entre com e-mail e senha</span>
+              <span className="flex-1 h-px bg-[#c99a45]/25" />
+            </div>
 
-              <form onSubmit={handleEmailLogin} className="space-y-3.5">
-                <div>
-                  <label htmlFor="auth-login-email" className="block text-xs text-[#c7bfb2] mb-1">
-                    E-mail
-                  </label>
-                  <input
-                    id="auth-login-email"
-                    data-testid="auth-login-email"
-                    type="email"
-                    autoComplete="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="voce@exemplo.com"
-                    className="w-full px-3.5 py-2.5 bg-[#0e0c14] border border-white/15 focus:border-[#d4a64a] focus:outline-none text-sm text-[#f8f3e8] placeholder:text-[#665f56]"
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label htmlFor="auth-login-password" className="text-xs text-[#c7bfb2]">
-                      Senha
-                    </label>
-                    <button
-                      type="button"
-                      data-testid="auth-forgot-link"
-                      onClick={() => {
-                        setStep('forgot');
-                        setError(null);
-                        setNotice(null);
-                      }}
-                      className="text-xs text-[#d4a64a] hover:text-[#f8e3a8] transition-colors cursor-pointer"
-                    >
-                      Esqueci minha senha
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <input
-                      id="auth-login-password"
-                      data-testid="auth-login-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="current-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Sua senha do jogo"
-                      className="w-full px-3.5 py-2.5 pr-10 bg-[#0e0c14] border border-white/15 focus:border-[#d4a64a] focus:outline-none text-sm text-[#f8f3e8] placeholder:text-[#665f56]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#9c9487] hover:text-white cursor-pointer"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-                </div>
-
-                <button
-                  type="submit"
-                  data-testid="auth-login-submit"
-                  disabled={busy}
-                  className="w-full py-3 px-4 bg-[#b83232] hover:bg-[#cf3a3a] disabled:opacity-60 text-[#faf6ef] font-display font-bold text-xs tracking-[0.14em] uppercase border border-[#e3b55c]/50 transition-colors cursor-pointer flex items-center justify-center gap-2"
-                >
-                  {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>Entrar</span>
-                </button>
-              </form>
-
-              <div className="pt-2 border-t border-white/10 text-center">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="text-xs text-[#9c9487] hover:text-[#e8e3d9] transition-colors cursor-pointer"
-                >
-                  Continuar jogando como Visitante
-                </button>
-              </div>
-            </>
-          )}
-
-          {/* REGISTER STEP */}
-          {step === 'register' && (
-            <>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={handleGoogleSignIn}
-                className="w-full py-2.5 px-4 bg-[#1c1926] hover:bg-[#262235] disabled:opacity-60 text-[#f8f3e8] text-sm font-medium border border-[#d4a64a]/45 hover:border-[#d4a64a]/80 transition-colors cursor-pointer flex items-center justify-center gap-2.5"
-              >
-                <GoogleMark />
-                <span>Cadastrar com Google</span>
-              </button>
-
-              <div className="flex items-center gap-3 text-[11px] text-[#7a7267]">
-                <span className="flex-1 h-px bg-white/10" />
-                <span>ou crie uma conta própria</span>
-                <span className="flex-1 h-px bg-white/10" />
-              </div>
-
-              <form onSubmit={handleRegister} className="space-y-3.5">
-                <div>
-                  <label htmlFor="auth-reg-username" className="block text-xs text-[#c7bfb2] mb-1">
-                    Nome de usuário
-                  </label>
-                  <input
-                    id="auth-reg-username"
-                    data-testid="auth-register-username"
-                    type="text"
-                    autoComplete="username"
-                    maxLength={20}
-                    value={username}
-                    onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Ex: Cavaleiro_99"
-                    className="w-full px-3.5 py-2.5 bg-[#0e0c14] border border-white/15 focus:border-[#d4a64a] focus:outline-none text-sm text-[#f8f3e8] placeholder:text-[#665f56]"
-                  />
-                  {usernameHint && (
-                    <p
-                      data-testid="username-availability-hint"
-                      className={`mt-1 text-[11px] ${
-                        usernameStatus === 'available'
-                          ? 'text-[#4ade80]'
-                          : usernameStatus === 'taken' || usernameStatus === 'invalid'
-                            ? 'text-[#f87171]'
-                            : 'text-[#9c9487]'
-                      }`}
-                    >
-                      {usernameHint}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <label htmlFor="auth-reg-email" className="block text-xs text-[#c7bfb2] mb-1">
-                    E-mail
-                  </label>
-                  <input
-                    id="auth-reg-email"
-                    data-testid="auth-register-email"
-                    type="email"
-                    autoComplete="email"
-                    maxLength={160}
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="voce@exemplo.com"
-                    className="w-full px-3.5 py-2.5 bg-[#0e0c14] border border-white/15 focus:border-[#d4a64a] focus:outline-none text-sm text-[#f8f3e8] placeholder:text-[#665f56]"
-                  />
-                </div>
-
-                <div>
-                  <label htmlFor="auth-reg-password" className="block text-xs text-[#c7bfb2] mb-1">
-                    Senha (independente do Google)
-                  </label>
-                  <div className="relative">
-                    <input
-                      id="auth-reg-password"
-                      data-testid="auth-register-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="new-password"
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Mínimo 8 caracteres com letras e números"
-                      className="w-full px-3.5 py-2.5 pr-10 bg-[#0e0c14] border border-white/15 focus:border-[#d4a64a] focus:outline-none text-sm text-[#f8f3e8] placeholder:text-[#665f56]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#9c9487] hover:text-white cursor-pointer"
-                    >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                    </button>
-                  </div>
-
-                  {/* Password Strength Meter */}
-                  <div className="mt-2 space-y-1.5" data-testid="password-strength-meter">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-[#9c9487]">Segurança da senha</span>
-                      <span
-                        data-testid="password-strength-label"
-                        className={`font-medium ${
-                          strength.score <= 1
-                            ? 'text-[#f87171]'
-                            : strength.score === 2
-                              ? 'text-[#fbbf24]'
-                              : strength.score === 3
-                                ? 'text-[#facc15]'
-                                : 'text-[#4ade80]'
-                        }`}
-                      >
-                        {password.length === 0 ? 'Não informada' : strength.label}
-                      </span>
-                    </div>
-                    <div className="grid grid-cols-4 gap-1 h-1.5">
-                      {[1, 2, 3, 4].map((idx) => (
-                        <div
-                          key={idx}
-                          className={`transition-colors ${
-                            strength.score >= idx ? strengthColors[strength.score] : 'bg-white/10'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                    <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 pt-0.5 text-[11px] text-[#9c9487]">
-                      <RequirementItem met={strength.checks.minLength} label="8+ caracteres" />
-                      <RequirementItem met={strength.checks.hasNumber} label="Número (0-9)" />
-                      <RequirementItem met={strength.checks.hasUpper} label="Letra maiúscula" />
-                      <RequirementItem met={strength.checks.hasSymbol} label="Símbolo (!@#)" />
-                    </div>
-                  </div>
-                </div>
-
-                <div>
-                  <label htmlFor="auth-reg-confirm" className="block text-xs text-[#c7bfb2] mb-1">
-                    Confirmar senha
-                  </label>
-                  <input
-                    id="auth-reg-confirm"
-                    data-testid="auth-register-confirm"
-                    type={showPassword ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Repita sua senha"
-                    className="w-full px-3.5 py-2.5 bg-[#0e0c14] border border-white/15 focus:border-[#d4a64a] focus:outline-none text-sm text-[#f8f3e8] placeholder:text-[#665f56]"
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  data-testid="auth-register-submit"
-                  disabled={busy}
-                  className="w-full py-3 px-4 bg-[#b83232] hover:bg-[#cf3a3a] disabled:opacity-60 text-[#faf6ef] font-display font-bold text-xs tracking-[0.14em] uppercase border border-[#e3b55c]/50 transition-colors cursor-pointer flex items-center justify-center gap-2"
-                >
-                  {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
-                  <span>Criar Conta</span>
-                </button>
-              </form>
-            </>
-          )}
-
-          {/* FORGOT PASSWORD STEP */}
-          {step === 'forgot' && (
-            <form onSubmit={handleForgotPassword} className="space-y-4">
-              <p className="text-xs text-[#b8afa1] leading-relaxed">
-                Informe o e-mail cadastrado na sua conta própria de Dungeon Ascension. Enviaremos um
-                link seguro para você definir uma nova senha.
-              </p>
+            <form onSubmit={handleEmailLogin} className="space-y-3.5">
               <div>
-                <label htmlFor="auth-forgot-email" className="block text-xs text-[#c7bfb2] mb-1">
-                  E-mail cadastrado
+                <label
+                  htmlFor="auth-login-email"
+                  className="block text-xs font-display uppercase tracking-[0.12em] text-[#d7ccb8] mb-1.5"
+                >
+                  E-mail
                 </label>
                 <input
-                  id="auth-forgot-email"
-                  data-testid="auth-forgot-email"
+                  id="auth-login-email"
+                  data-testid="auth-login-email"
                   type="email"
                   autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="voce@exemplo.com"
-                  className="w-full px-3.5 py-2.5 bg-[#0e0c14] border border-white/15 focus:border-[#d4a64a] focus:outline-none text-sm text-[#f8f3e8]"
+                  className="rpg-input w-full px-3.5 py-2.5 text-sm"
                 />
               </div>
 
-              <button
-                type="submit"
-                data-testid="auth-forgot-submit"
-                disabled={busy}
-                className="w-full py-3 px-4 bg-[#241c13] hover:bg-[#332719] disabled:opacity-60 text-[#f8e3a8] font-display font-bold text-xs tracking-[0.14em] uppercase border border-[#d4a64a]/65 transition-colors cursor-pointer flex items-center justify-center gap-2"
-              >
-                {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <KeyRound className="w-4 h-4" />}
-                <span>Enviar Link de Recuperação</span>
-              </button>
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="auth-login-password"
+                    className="text-xs font-display uppercase tracking-[0.12em] text-[#d7ccb8]"
+                  >
+                    Senha
+                  </label>
+                  <button
+                    type="button"
+                    data-testid="auth-forgot-link"
+                    onClick={() => {
+                      setStep('forgot');
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    className="text-xs text-[#e5bd6c] hover:text-[#fff0bc] transition-colors cursor-pointer"
+                  >
+                    Esqueci minha senha
+                  </button>
+                </div>
+                <div className="relative">
+                  <input
+                    id="auth-login-password"
+                    data-testid="auth-login-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Sua senha do jogo"
+                    className="rpg-input w-full px-3.5 py-2.5 pr-10 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#a79c8e] hover:text-[#f7de9c] cursor-pointer"
+                  >
+                    <EyeToggleIcon visible={showPassword} className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
 
+              <RpgButton
+                type="submit"
+                variant="primary"
+                size="lg"
+                fullWidth
+                data-testid="auth-login-submit"
+                disabled={busy}
+                icon={busy ? <SpinnerSigilIcon className="w-4 h-4 animate-spin" /> : undefined}
+              >
+                Entrar
+              </RpgButton>
+            </form>
+
+            <div className="pt-2 border-t border-[#c99a45]/20 text-center">
               <button
                 type="button"
-                onClick={() => {
-                  setStep('login');
-                  setError(null);
-                  setNotice(null);
-                }}
-                className="w-full py-2 text-xs text-[#9c9487] hover:text-white transition-colors cursor-pointer"
+                onClick={onClose}
+                className="text-xs text-[#a79c8e] hover:text-[#f7de9c] transition-colors cursor-pointer"
               >
-                Voltar para o login
+                Continuar jogando como Visitante
               </button>
-            </form>
-          )}
-
-          {/* EMAIL VERIFICATION STEP */}
-          {step === 'verifyEmail' && (
-            <div className="space-y-4 text-center">
-              <div className="w-14 h-14 mx-auto flex items-center justify-center bg-[#181422] border border-[#d4a64a]/50 text-[#f8e3a8]">
-                <Mail className="w-7 h-7" />
-              </div>
-              <div className="space-y-1.5">
-                <h3 className="font-display text-base font-bold text-[#f3e3be]">
-                  Confirme seu endereço de e-mail
-                </h3>
-                <p className="text-xs text-[#b8afa1] leading-relaxed">
-                  Enviamos um link de confirmação para{' '}
-                  <span className="text-[#f8e3a8] font-medium">
-                    {firebaseUser?.email || email}
-                  </span>
-                  . Após clicar no link, pressione o botão abaixo para ativar seu salvamento na nuvem.
-                </p>
-              </div>
-
-              <div className="space-y-2.5 pt-2">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleCheckVerified}
-                  className="w-full py-3 px-4 bg-[#b83232] hover:bg-[#cf3a3a] disabled:opacity-60 text-white font-display font-bold text-xs tracking-[0.14em] uppercase border border-[#e3b55c]/50 transition-colors cursor-pointer flex items-center justify-center gap-2"
-                >
-                  {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-                  <span>Já verifiquei meu e-mail</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={busy || resendCooldown > 0}
-                  onClick={handleResendVerification}
-                  className="w-full py-2.5 px-4 bg-[#181522] hover:bg-[#231f30] disabled:opacity-50 text-[#e8e3d9] text-xs font-medium border border-white/15 transition-colors cursor-pointer flex items-center justify-center gap-2"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>
-                    {resendCooldown > 0
-                      ? `Reenviar em ${resendCooldown}s`
-                      : 'Reenviar e-mail de verificação'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void onSignOut()}
-                  className="w-full py-2 text-xs text-[#9c9487] hover:text-white transition-colors cursor-pointer"
-                >
-                  Sair e voltar como visitante
-                </button>
-              </div>
             </div>
-          )}
+          </>
+        )}
 
-          {/* CHOOSE USERNAME STEP (First Google Login / Onboarding) */}
-          {step === 'chooseUsername' && (
-            <form onSubmit={handleCompleteUsername} className="space-y-4">
-              <p className="text-xs text-[#b8afa1] leading-relaxed">
-                Bem-vindo à masmorra! Escolha um nome de usuário exclusivo e um brasão inicial para
-                identificar seu perfil.
-              </p>
+        {/* REGISTER STEP */}
+        {step === 'register' && (
+          <>
+            <RpgButton
+              variant="secondary"
+              size="md"
+              fullWidth
+              disabled={busy}
+              icon={<GoogleMark />}
+              onClick={handleGoogleSignIn}
+            >
+              Cadastrar com Google
+            </RpgButton>
 
+            <div className="flex items-center gap-3 text-[11px] text-[#8d8479]">
+              <span className="flex-1 h-px bg-[#c99a45]/25" />
+              <span>ou crie uma conta própria</span>
+              <span className="flex-1 h-px bg-[#c99a45]/25" />
+            </div>
+
+            <form onSubmit={handleRegister} className="space-y-3.5">
               <div>
-                <label htmlFor="auth-choose-username" className="block text-xs text-[#c7bfb2] mb-1">
-                  Nome de usuário exclusivo
+                <label
+                  htmlFor="auth-reg-username"
+                  className="block text-xs font-display uppercase tracking-[0.12em] text-[#d7ccb8] mb-1.5"
+                >
+                  Nome de usuário
                 </label>
                 <input
-                  id="auth-choose-username"
-                  data-testid="auth-choose-username-input"
+                  id="auth-reg-username"
+                  data-testid="auth-register-username"
                   type="text"
+                  autoComplete="username"
                   maxLength={20}
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="Ex: Guardiao_Sombrio"
-                  className="w-full px-3.5 py-2.5 bg-[#0e0c14] border border-white/15 focus:border-[#d4a64a] focus:outline-none text-sm text-[#f8f3e8]"
+                  placeholder="Ex: Cavaleiro_99"
+                  className="rpg-input w-full px-3.5 py-2.5 text-sm"
                 />
                 {usernameHint && (
                   <p
+                    data-testid="username-availability-hint"
                     className={`mt-1 text-[11px] ${
                       usernameStatus === 'available'
                         ? 'text-[#4ade80]'
                         : usernameStatus === 'taken' || usernameStatus === 'invalid'
                           ? 'text-[#f87171]'
-                          : 'text-[#9c9487]'
+                          : 'text-[#a79c8e]'
                     }`}
                   >
                     {usernameHint}
@@ -847,111 +607,409 @@ export function AuthModal({
               </div>
 
               <div>
-                <div className="text-xs text-[#c7bfb2] mb-2">Brasão do Perfil</div>
-                <div className="grid grid-cols-3 gap-2">
-                  {availableOnboardingAvatars.map((opt) => {
-                    const active = selectedAvatar === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setSelectedAvatar(opt.id)}
-                        className={`p-2 flex flex-col items-center gap-1.5 border transition-colors cursor-pointer ${
+                <label
+                  htmlFor="auth-reg-email"
+                  className="block text-xs font-display uppercase tracking-[0.12em] text-[#d7ccb8] mb-1.5"
+                >
+                  E-mail
+                </label>
+                <input
+                  id="auth-reg-email"
+                  data-testid="auth-register-email"
+                  type="email"
+                  autoComplete="email"
+                  maxLength={160}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="voce@exemplo.com"
+                  className="rpg-input w-full px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="auth-reg-password"
+                  className="block text-xs font-display uppercase tracking-[0.12em] text-[#d7ccb8] mb-1.5"
+                >
+                  Senha (independente do Google)
+                </label>
+                <div className="relative">
+                  <input
+                    id="auth-reg-password"
+                    data-testid="auth-register-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Mínimo 8 caracteres com letras e números"
+                    className="rpg-input w-full px-3.5 py-2.5 pr-10 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Ocultar senha' : 'Mostrar senha'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#a79c8e] hover:text-[#f7de9c] cursor-pointer"
+                  >
+                    <EyeToggleIcon visible={showPassword} className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Password Strength Meter */}
+                <div className="mt-2 space-y-1.5" data-testid="password-strength-meter">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[#a79c8e]">Segurança da senha</span>
+                    <span
+                      data-testid="password-strength-label"
+                      className={`font-medium ${
+                        strength.score <= 1
+                          ? 'text-[#f87171]'
+                          : strength.score === 2
+                            ? 'text-[#fbbf24]'
+                            : strength.score === 3
+                              ? 'text-[#facc15]'
+                              : 'text-[#4ade80]'
+                      }`}
+                    >
+                      {password.length === 0 ? 'Não informada' : strength.label}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1 h-1.5">
+                    {[1, 2, 3, 4].map((idx) => (
+                      <div
+                        key={idx}
+                        className={`transition-colors ${
+                          strength.score >= idx ? strengthColors[strength.score] : 'bg-white/10'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 pt-0.5 text-[11px] text-[#a79c8e]">
+                    <RequirementItem met={strength.checks.minLength} label="8+ caracteres" />
+                    <RequirementItem met={strength.checks.hasNumber} label="Número (0-9)" />
+                    <RequirementItem met={strength.checks.hasUpper} label="Letra maiúscula" />
+                    <RequirementItem met={strength.checks.hasSymbol} label="Símbolo (!@#)" />
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="auth-reg-confirm"
+                  className="block text-xs font-display uppercase tracking-[0.12em] text-[#d7ccb8] mb-1.5"
+                >
+                  Confirmar senha
+                </label>
+                <input
+                  id="auth-reg-confirm"
+                  data-testid="auth-register-confirm"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Repita sua senha"
+                  className="rpg-input w-full px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              <RpgButton
+                type="submit"
+                variant="primary"
+                size="lg"
+                fullWidth
+                data-testid="auth-register-submit"
+                disabled={busy}
+                icon={
+                  busy ? (
+                    <SpinnerSigilIcon className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ProfileIcon className="w-4 h-4" />
+                  )
+                }
+              >
+                Criar Conta
+              </RpgButton>
+            </form>
+          </>
+        )}
+
+        {/* FORGOT PASSWORD STEP */}
+        {step === 'forgot' && (
+          <form onSubmit={handleForgotPassword} className="space-y-4">
+            <p className="text-xs text-[#c7bdb0] leading-relaxed">
+              Informe o e-mail cadastrado na sua conta própria de Dungeon Ascension. Enviaremos um
+              link seguro para você definir uma nova senha.
+            </p>
+            <div>
+              <label
+                htmlFor="auth-forgot-email"
+                className="block text-xs font-display uppercase tracking-[0.12em] text-[#d7ccb8] mb-1.5"
+              >
+                E-mail cadastrado
+              </label>
+              <input
+                id="auth-forgot-email"
+                data-testid="auth-forgot-email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="voce@exemplo.com"
+                className="rpg-input w-full px-3.5 py-2.5 text-sm"
+              />
+            </div>
+
+            <RpgButton
+              type="submit"
+              variant="gold"
+              size="lg"
+              fullWidth
+              data-testid="auth-forgot-submit"
+              disabled={busy}
+              icon={
+                busy ? (
+                  <SpinnerSigilIcon className="w-4 h-4 animate-spin" />
+                ) : (
+                  <KeySigilIcon className="w-4 h-4" />
+                )
+              }
+            >
+              Enviar Link de Recuperação
+            </RpgButton>
+
+            <button
+              type="button"
+              onClick={() => {
+                setStep('login');
+                setError(null);
+                setNotice(null);
+              }}
+              className="w-full py-2 text-xs text-[#a79c8e] hover:text-[#f7de9c] transition-colors cursor-pointer"
+            >
+              Voltar para o login
+            </button>
+          </form>
+        )}
+
+        {/* EMAIL VERIFICATION STEP */}
+        {step === 'verifyEmail' && (
+          <div className="space-y-4 text-center">
+            <div className="w-16 h-16 mx-auto rpg-bezel-gold rpg-chamfer-sm p-[1.5px]">
+              <div className="rpg-chamfer-sm w-full h-full bg-[#130e1e] flex items-center justify-center">
+                <MailScrollIcon className="w-8 h-8" />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="font-display text-base font-bold text-[#f7e7c1] tracking-wide">
+                Confirme seu endereço de e-mail
+              </h3>
+              <p className="text-xs text-[#c7bdb0] leading-relaxed">
+                Enviamos um link de confirmação para{' '}
+                <span className="text-[#f7de9c] font-semibold">
+                  {firebaseUser?.email || email}
+                </span>
+                . Após clicar no link, pressione o botão abaixo para ativar seu salvamento na nuvem.
+              </p>
+            </div>
+
+            <div className="space-y-2.5 pt-2">
+              <RpgButton
+                variant="primary"
+                size="lg"
+                fullWidth
+                disabled={busy}
+                icon={
+                  busy ? (
+                    <SpinnerSigilIcon className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <ShieldCrestIcon className="w-4 h-4" />
+                  )
+                }
+                onClick={handleCheckVerified}
+              >
+                Já verifiquei meu e-mail
+              </RpgButton>
+
+              <RpgButton
+                variant="secondary"
+                size="md"
+                fullWidth
+                disabled={busy || resendCooldown > 0}
+                icon={<RefreshSigilIcon className="w-3.5 h-3.5" />}
+                onClick={handleResendVerification}
+              >
+                {resendCooldown > 0
+                  ? `Reenviar em ${resendCooldown}s`
+                  : 'Reenviar e-mail de verificação'}
+              </RpgButton>
+
+              <button
+                type="button"
+                onClick={() => void onSignOut()}
+                className="w-full py-2 text-xs text-[#a79c8e] hover:text-[#f7de9c] transition-colors cursor-pointer"
+              >
+                Sair e voltar como visitante
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* CHOOSE USERNAME STEP (First Google Login / Onboarding) */}
+        {step === 'chooseUsername' && (
+          <form onSubmit={handleCompleteUsername} className="space-y-4">
+            <p className="text-xs text-[#c7bdb0] leading-relaxed">
+              Bem-vindo à masmorra! Escolha um nome de usuário exclusivo e um brasão inicial para
+              identificar seu perfil.
+            </p>
+
+            <div>
+              <label
+                htmlFor="auth-choose-username"
+                className="block text-xs font-display uppercase tracking-[0.12em] text-[#d7ccb8] mb-1.5"
+              >
+                Nome de usuário exclusivo
+              </label>
+              <input
+                id="auth-choose-username"
+                data-testid="auth-choose-username-input"
+                type="text"
+                maxLength={20}
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Ex: Guardiao_Sombrio"
+                className="rpg-input w-full px-3.5 py-2.5 text-sm"
+              />
+              {usernameHint && (
+                <p
+                  className={`mt-1 text-[11px] ${
+                    usernameStatus === 'available'
+                      ? 'text-[#4ade80]'
+                      : usernameStatus === 'taken' || usernameStatus === 'invalid'
+                        ? 'text-[#f87171]'
+                        : 'text-[#a79c8e]'
+                  }`}
+                >
+                  {usernameHint}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <RpgSectionLabel className="mb-2">Brasão do Perfil</RpgSectionLabel>
+              <div className="grid grid-cols-3 gap-2">
+                {availableOnboardingAvatars.map((opt) => {
+                  const active = selectedAvatar === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setSelectedAvatar(opt.id)}
+                      className={`rpg-chamfer-xs p-[1.5px] transition-all cursor-pointer ${
+                        active ? 'rpg-bezel-gold rpg-arcane-shadow' : 'rpg-bezel-iron'
+                      }`}
+                    >
+                      <span
+                        className={`rpg-chamfer-xs p-2 flex flex-col items-center gap-1.5 w-full h-full ${
                           active
-                            ? 'bg-[#211b2c] border-[#d4a64a] text-[#f8e3a8]'
-                            : 'bg-[#121018] border-white/10 text-[#9c9487] hover:border-white/25'
+                            ? 'bg-gradient-to-b from-[#3b156b] to-[#1a0d2e] text-[#f7de9c]'
+                            : 'bg-[#120e1a] text-[#a79c8e] hover:text-[#f3e4c2]'
                         }`}
                       >
                         <PlayerAvatarBadge avatarId={opt.id} size="sm" />
-                        <span className="text-[11px] truncate w-full text-center">{opt.label}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={busy || usernameStatus === 'checking' || usernameStatus === 'taken'}
-                className="w-full py-3 px-4 bg-[#b83232] hover:bg-[#cf3a3a] disabled:opacity-50 text-white font-display font-bold text-xs tracking-[0.14em] uppercase border border-[#e3b55c]/50 transition-colors cursor-pointer flex items-center justify-center gap-2"
-              >
-                {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>Confirmar Perfil</span>
-              </button>
-            </form>
-          )}
-
-          {/* LOCAL-TO-CLOUD MIGRATION STEP */}
-          {step === 'migrateLocal' && (
-            <div className="space-y-4">
-              <p className="text-xs text-[#b8afa1] leading-relaxed">
-                Detectamos progresso salvo localmente neste navegador. Deseja importar seus avanços
-                para sua conta na nuvem? Recompensas, códigos e conquistas já resgatados não serão
-                duplicados.
-              </p>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div className="p-3 bg-[#14111c] border border-[#d4a64a]/35 space-y-1.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#f8e3a8]">
-                    Progresso Local
-                  </div>
-                  <div className="text-xs text-[#c7bfb2] font-mono-num space-y-0.5">
-                    <div>Melhor Andar: {localSave.bestFloor}</div>
-                    <div>Cristais: {localSave.crystals}</div>
-                    <div>Partidas: {localSave.totalRuns}</div>
-                    <div>Abates: {localSave.totalKills}</div>
-                    <div>Códigos: {localSave.redeemedCodes.length}</div>
-                  </div>
-                </div>
-
-                <div className="p-3 bg-[#121018] border border-white/15 space-y-1.5">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-[#c084fc]">
-                    Conta na Nuvem
-                  </div>
-                  <div className="text-xs text-[#c7bfb2] font-mono-num space-y-0.5">
-                    <div>Melhor Andar: {cloudSavePreview?.bestFloor ?? 0}</div>
-                    <div>Cristais: {cloudSavePreview?.crystals ?? 25}</div>
-                    <div>Partidas: {cloudSavePreview?.totalRuns ?? 0}</div>
-                    <div>Abates: {cloudSavePreview?.totalKills ?? 0}</div>
-                    <div>Códigos: {cloudSavePreview?.redeemedCodes.length ?? 0}</div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2.5 pt-1">
-                <button
-                  type="button"
-                  data-testid="migrate-import-local"
-                  disabled={busy}
-                  onClick={() => void handleMigrationChoice(true)}
-                  className="w-full py-3 px-4 bg-[#b83232] hover:bg-[#cf3a3a] disabled:opacity-60 text-white font-display font-bold text-xs tracking-[0.14em] uppercase border border-[#e3b55c]/50 transition-colors cursor-pointer flex items-center justify-center gap-2"
-                >
-                  {busy && <Loader2 className="w-4 h-4 animate-spin" />}
-                  <span>Importar Progresso Local</span>
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="migrate-keep-cloud"
-                  disabled={busy}
-                  onClick={() => void handleMigrationChoice(false)}
-                  className="w-full py-2.5 px-4 bg-[#16131f] hover:bg-[#221d30] disabled:opacity-60 text-[#d6cfc2] text-xs font-medium border border-white/15 transition-colors cursor-pointer"
-                >
-                  Manter Apenas Progresso da Nuvem
-                </button>
+                        <span className="text-[11px] truncate w-full text-center font-medium">
+                          {opt.label}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
-          )}
-        </div>
+
+            <RpgButton
+              type="submit"
+              variant="primary"
+              size="lg"
+              fullWidth
+              disabled={busy || usernameStatus === 'checking' || usernameStatus === 'taken'}
+              icon={busy ? <SpinnerSigilIcon className="w-4 h-4 animate-spin" /> : undefined}
+            >
+              Confirmar Perfil
+            </RpgButton>
+          </form>
+        )}
+
+        {/* LOCAL-TO-CLOUD MIGRATION STEP */}
+        {step === 'migrateLocal' && (
+          <div className="space-y-4">
+            <p className="text-xs text-[#c7bdb0] leading-relaxed">
+              Detectamos progresso salvo localmente neste navegador. Deseja importar seus avanços
+              para sua conta na nuvem? Recompensas, códigos e conquistas já resgatados não serão
+              duplicados.
+            </p>
+
+            <div className="grid grid-cols-2 gap-3">
+              <RpgPanel bezel="gold" chamfer="xs" innerClassName="p-3.5 space-y-1.5">
+                <div className="text-[11px] font-display font-bold uppercase tracking-wider text-[#f7de9c]">
+                  Progresso Local
+                </div>
+                <div className="text-xs text-[#cfc5b5] font-mono-num space-y-0.5">
+                  <div>Melhor Andar: {localSave.bestFloor}</div>
+                  <div>Cristais: {localSave.crystals}</div>
+                  <div>Partidas: {localSave.totalRuns}</div>
+                  <div>Abates: {localSave.totalKills}</div>
+                  <div>Códigos: {localSave.redeemedCodes.length}</div>
+                </div>
+              </RpgPanel>
+
+              <RpgPanel bezel="arcane" chamfer="xs" innerClassName="p-3.5 space-y-1.5">
+                <div className="text-[11px] font-display font-bold uppercase tracking-wider text-[#d8b4fe]">
+                  Conta na Nuvem
+                </div>
+                <div className="text-xs text-[#cfc5b5] font-mono-num space-y-0.5">
+                  <div>Melhor Andar: {cloudSavePreview?.bestFloor ?? 0}</div>
+                  <div>Cristais: {cloudSavePreview?.crystals ?? 25}</div>
+                  <div>Partidas: {cloudSavePreview?.totalRuns ?? 0}</div>
+                  <div>Abates: {cloudSavePreview?.totalKills ?? 0}</div>
+                  <div>Códigos: {cloudSavePreview?.redeemedCodes.length ?? 0}</div>
+                </div>
+              </RpgPanel>
+            </div>
+
+            <div className="space-y-2.5 pt-1">
+              <RpgButton
+                variant="primary"
+                size="lg"
+                fullWidth
+                data-testid="migrate-import-local"
+                disabled={busy}
+                icon={busy ? <SpinnerSigilIcon className="w-4 h-4 animate-spin" /> : undefined}
+                onClick={() => void handleMigrationChoice(true)}
+              >
+                Importar Progresso Local
+              </RpgButton>
+
+              <RpgButton
+                variant="secondary"
+                size="md"
+                fullWidth
+                data-testid="migrate-keep-cloud"
+                disabled={busy}
+                onClick={() => void handleMigrationChoice(false)}
+              >
+                Manter Apenas Progresso da Nuvem
+              </RpgButton>
+            </div>
+          </div>
+        )}
       </div>
-    </div>
+    </RpgModalShell>
   );
 }
 
 function RequirementItem({ met, label }: { met: boolean; label: string }) {
   return (
-    <span className={`inline-flex items-center gap-1 ${met ? 'text-[#4ade80]' : 'text-[#7c7469]'}`}>
-      <Check className={`w-3 h-3 ${met ? 'opacity-100' : 'opacity-30'}`} />
+    <span className={`inline-flex items-center gap-1 ${met ? 'text-[#4ade80]' : 'text-[#847c71]'}`}>
+      <CheckIcon className={`w-3 h-3 ${met ? 'opacity-100' : 'opacity-30'}`} />
       <span>{label}</span>
     </span>
   );

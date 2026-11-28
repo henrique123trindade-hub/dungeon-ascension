@@ -5,13 +5,31 @@
   --font-display: 'Cinzel', Georgia, serif;
   --font-body: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
-  --obsidian: #0b0a0e;
-  --basalt: #141219;
-  --slate-iron: #1e1b26;
-  --bone: #e8e3d9;
-  --ash: #9c9487;
+
+  /* Forged Dark-Fantasy RPG Palette */
+  --obsidian: #0a080f;
+  --basalt: #13101a;
+  --slate-iron: #1c1726;
+  --bone: #f2ead9;
+  --parchment: #d7ccb8;
+  --ash: #9a9083;
+
+  /* Medieval Burnished Gold */
+  --gold-bright: #f7de9c;
   --gold: #d4a64a;
-  --crimson: #b83232;
+  --gold-mid: #9e732a;
+  --gold-deep: #5e4115;
+
+  /* Núcleo da Ascensão Arcane Violet */
+  --arcane-bright: #e0b0ff;
+  --arcane: #9b4dff;
+  --arcane-core: #4c1d82;
+  --arcane-deep: #240d42;
+
+  /* Vitality & Threat */
+  --crimson-bright: #e04238;
+  --crimson: #b8292b;
+  --crimson-deep: #5c1116;
   --abyss: #7c4dff;
 }
 
@@ -51,36 +69,346 @@ body[data-reticle='true'] [data-testid='phaser-canvas-container'] canvas {
 }
 
 .hud-text-shadow {
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.92), 0 0 1px rgba(0, 0, 0, 0.95);
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.94), 0 0 1px rgba(0, 0, 0, 0.98);
 }
 
+/* ==========================================================================
+   FORGED DARK-FANTASY RPG SURFACE & CHAMFER DESIGN SYSTEM
+   ========================================================================== */
+
+/* Subtle forged iron / dark carved stone micro-grain (100% opaque to prevent modal bleed-through) */
+.rpg-stone-surface {
+  background-color: #100d17;
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(244, 213, 141, 0.07) 0%, transparent 56%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120' viewBox='0 0 120 120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)' opacity='0.055'/%3E%3C/svg%3E"),
+    linear-gradient(180deg, #1d172b 0%, #120e1b 52%, #0c0913 100%);
+}
+
+/* Chamfered octagonal corner clip-paths */
+.rpg-chamfer-xs {
+  clip-path: polygon(
+    4px 0, calc(100% - 4px) 0,
+    100% 4px, 100% calc(100% - 4px),
+    calc(100% - 4px) 100%, 4px 100%,
+    0 calc(100% - 4px), 0 4px
+  );
+}
+
+.rpg-chamfer-sm {
+  clip-path: polygon(
+    6px 0, calc(100% - 6px) 0,
+    100% 6px, 100% calc(100% - 6px),
+    calc(100% - 6px) 100%, 6px 100%,
+    0 calc(100% - 6px), 0 6px
+  );
+}
+
+.rpg-chamfer-md {
+  clip-path: polygon(
+    9px 0, calc(100% - 9px) 0,
+    100% 9px, 100% calc(100% - 9px),
+    calc(100% - 9px) 100%, 9px 100%,
+    0 calc(100% - 9px), 0 9px
+  );
+}
+
+.rpg-chamfer-lg {
+  clip-path: polygon(
+    13px 0, calc(100% - 13px) 0,
+    100% 13px, 100% calc(100% - 13px),
+    calc(100% - 13px) 100%, 13px 100%,
+    0 calc(100% - 13px), 0 13px
+  );
+}
+
+.rpg-chamfer-tab {
+  clip-path: polygon(
+    8px 0, calc(100% - 8px) 0,
+    100% 8px, 100% 100%,
+    0 100%, 0 8px
+  );
+}
+
+/* Gold metallic bezel gradients (outer plate for double-layer chamfer borders) */
+.rpg-bezel-gold {
+  background: linear-gradient(
+    180deg,
+    #f5d78e 0%,
+    #c6963e 28%,
+    #8f6522 72%,
+    #b98a39 100%
+  );
+}
+
+.rpg-bezel-gold-subtle {
+  background: linear-gradient(
+    180deg,
+    rgba(229, 194, 115, 0.72) 0%,
+    rgba(154, 112, 42, 0.58) 52%,
+    rgba(104, 73, 25, 0.72) 100%
+  );
+}
+
+.rpg-bezel-arcane {
+  background: linear-gradient(
+    180deg,
+    #f7df9d 0%,
+    #c084fc 44%,
+    #8b5cf6 74%,
+    #e5bd6c 100%
+  );
+}
+
+.rpg-bezel-crimson {
+  background: linear-gradient(
+    180deg,
+    #f5c976 0%,
+    #c9413b 48%,
+    #7f1d1d 84%,
+    #c48e3b 100%
+  );
+}
+
+.rpg-bezel-iron {
+  background: linear-gradient(
+    180deg,
+    rgba(166, 146, 114, 0.34) 0%,
+    rgba(74, 65, 92, 0.42) 50%,
+    rgba(46, 40, 58, 0.56) 100%
+  );
+}
+
+.rpg-bezel-disabled {
+  background: linear-gradient(
+    180deg,
+    #4c4855 0%,
+    #322f39 55%,
+    #25232b 100%
+  );
+}
+
+/* Drop-shadow wrapper for chamfered panels (box-shadow is clipped by clip-path, filter drop-shadow respects it) */
+.rpg-panel-shadow {
+  filter: drop-shadow(0 16px 32px rgba(0, 0, 0, 0.85));
+}
+
+.rpg-hud-shadow {
+  filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.78));
+}
+
+.rpg-arcane-shadow {
+  filter: drop-shadow(0 0 12px rgba(155, 77, 255, 0.48)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.78));
+}
+
+/* ==========================================================================
+   FORGED BUTTON STATES (Default, Hover, Pressed, Selected/Active, Disabled, Locked)
+   ========================================================================== */
+
+.rpg-btn-shell {
+  position: relative;
+  display: inline-flex;
+  padding: 1.5px;
+  background: linear-gradient(180deg, #e5c171 0%, #9b7029 52%, #684919 100%);
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease, background 160ms ease;
+  filter: drop-shadow(0 5px 10px rgba(0, 0, 0, 0.65));
+}
+
+.rpg-btn-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  background: linear-gradient(180deg, #211c2d 0%, #15111e 56%, #0e0b15 100%);
+  color: #f3e4c2;
+  box-shadow:
+    inset 0 1px 0 rgba(248, 227, 168, 0.22),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.75);
+  transition: background 150ms ease, color 140ms ease, box-shadow 160ms ease;
+}
+
+/* Variant: Primary (Regal Obsidian-Crimson / Gold Forged Plate) */
+.rpg-btn-shell[data-variant='primary'] {
+  background: linear-gradient(180deg, #fae3a4 0%, #cfa047 45%, #8a5e1d 100%);
+}
+.rpg-btn-shell[data-variant='primary'] .rpg-btn-inner {
+  background: linear-gradient(180deg, #3c1738 0%, #240f2d 50%, #160a1f 100%);
+  color: #fdf2d4;
+  box-shadow:
+    inset 0 1px 0 rgba(250, 227, 164, 0.34),
+    inset 0 -2px 6px rgba(0, 0, 0, 0.8),
+    inset 0 0 18px rgba(155, 77, 255, 0.22);
+}
+
+/* Variant: Arcane */
+.rpg-btn-shell[data-variant='arcane'] {
+  background: linear-gradient(180deg, #f3d58c 0%, #b073eb 50%, #7d47b8 100%);
+}
+.rpg-btn-shell[data-variant='arcane'] .rpg-btn-inner {
+  background: linear-gradient(180deg, #35165c 0%, #210e3b 58%, #150826 100%);
+  color: #f1ddff;
+  box-shadow:
+    inset 0 1px 0 rgba(224, 176, 255, 0.32),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.78);
+}
+
+/* Variant: Gold */
+.rpg-btn-shell[data-variant='gold'] {
+  background: linear-gradient(180deg, #fff1c2 0%, #dca946 48%, #8f621b 100%);
+}
+.rpg-btn-shell[data-variant='gold'] .rpg-btn-inner {
+  background: linear-gradient(180deg, #4b3515 0%, #2d1f0d 55%, #1d1409 100%);
+  color: #fde9b2;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 241, 194, 0.38),
+    inset 0 -2px 5px rgba(0, 0, 0, 0.75);
+}
+
+/* Variant: Danger */
+.rpg-btn-shell[data-variant='danger'] {
+  background: linear-gradient(180deg, #e59871 0%, #a83333 52%, #63181a 100%);
+}
+.rpg-btn-shell[data-variant='danger'] .rpg-btn-inner {
+  background: linear-gradient(180deg, #331318 0%, #210c10 60%, #16080b 100%);
+  color: #fecaca;
+}
+
+/* Variant: Ghost / Subtle iron */
+.rpg-btn-shell[data-variant='ghost'] {
+  background: linear-gradient(180deg, rgba(212, 166, 74, 0.42) 0%, rgba(120, 96, 62, 0.35) 100%);
+}
+.rpg-btn-shell[data-variant='ghost'] .rpg-btn-inner {
+  background: linear-gradient(180deg, #17141f 0%, #100d16 100%);
+  color: #cdc3b3;
+}
+
+/* HOVER STATE — Arcane Violet Núcleo illumination + bright gold bezel */
+.rpg-btn-shell:not(:disabled):not([data-locked='true']):hover {
+  background: linear-gradient(180deg, #fff0ba 0%, #e5b858 42%, #b57cf5 100%);
+  filter: drop-shadow(0 0 10px rgba(155, 77, 255, 0.42)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.75));
+  transform: translateY(-1px);
+}
+.rpg-btn-shell:not(:disabled):not([data-locked='true']):hover .rpg-btn-inner {
+  background: linear-gradient(180deg, #5b229e 0%, #3a146b 54%, #250b46 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 240, 194, 0.45),
+    inset 0 -2px 8px rgba(192, 132, 252, 0.35);
+}
+.rpg-btn-shell[data-variant='danger']:not(:disabled):not([data-locked='true']):hover {
+  background: linear-gradient(180deg, #fcd3a1 0%, #dc3a3a 50%, #991b1b 100%);
+  filter: drop-shadow(0 0 10px rgba(220, 38, 38, 0.42)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.75));
+}
+.rpg-btn-shell[data-variant='danger']:not(:disabled):not([data-locked='true']):hover .rpg-btn-inner {
+  background: linear-gradient(180deg, #6e181d 0%, #491014 55%, #300a0d 100%);
+  color: #fff5f5;
+}
+
+/* PRESSED STATE — Sunken forged plate */
+.rpg-btn-shell:not(:disabled):not([data-locked='true']):active {
+  transform: translateY(1px);
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.8));
+}
+.rpg-btn-shell:not(:disabled):not([data-locked='true']):active .rpg-btn-inner {
+  background: linear-gradient(180deg, #250d44 0%, #371363 60%, #1d0a36 100%);
+  box-shadow:
+    inset 0 2px 7px rgba(0, 0, 0, 0.85),
+    inset 0 -1px 0 rgba(192, 132, 252, 0.25);
+}
+
+/* SELECTED / ACTIVE (TOGGLED) STATE */
+.rpg-btn-shell[data-active='true'] {
+  background: linear-gradient(180deg, #fff1c0 0%, #eab955 38%, #c084fc 100%);
+  filter: drop-shadow(0 0 11px rgba(168, 85, 247, 0.52)) drop-shadow(0 4px 10px rgba(0, 0, 0, 0.72));
+}
+.rpg-btn-shell[data-active='true'] .rpg-btn-inner {
+  background: linear-gradient(180deg, #6828b5 0%, #44167d 54%, #2c0d54 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 244, 204, 0.55),
+    inset 0 -3px 10px rgba(216, 166, 255, 0.42);
+}
+
+/* DISABLED STATE */
+.rpg-btn-shell:disabled {
+  background: linear-gradient(180deg, #4b4754 0%, #312e38 55%, #232128 100%);
+  filter: none;
+  cursor: not-allowed;
+}
+.rpg-btn-shell:disabled .rpg-btn-inner {
+  background: linear-gradient(180deg, #1f1e24 0%, #151419 100%);
+  color: #746f7c;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* LOCKED STATE */
+.rpg-btn-shell[data-locked='true'] {
+  background: linear-gradient(180deg, #5d4d3a 0%, #352b25 55%, #231d1b 100%);
+  filter: none;
+  cursor: not-allowed;
+}
+.rpg-btn-shell[data-locked='true'] .rpg-btn-inner {
+  background: linear-gradient(180deg, #17141d 0%, #0f0d14 100%);
+  color: #847a8e;
+  box-shadow: inset 0 1px 0 rgba(255, 232, 180, 0.06);
+}
+
+/* Legacy class support upgraded to forged obsidian-gold finish */
 .dark-panel {
-  background-color: rgba(16, 14, 21, 0.95);
-  border: 1px solid rgba(180, 151, 90, 0.28);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85), inset 0 1px 0 rgba(255, 232, 180, 0.08);
+  background-color: #120f1a;
+  background-image:
+    radial-gradient(ellipse at 50% 0%, rgba(244, 213, 141, 0.055) 0%, transparent 56%),
+    linear-gradient(180deg, #1b1626 0%, #110e18 52%, #0c0a12 100%);
+  border: 1.5px solid rgba(212, 166, 74, 0.55);
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.9),
+    inset 0 1px 0 rgba(250, 227, 164, 0.2),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.8);
 }
 
 .dark-panel-subtle {
-  background-color: rgba(20, 18, 26, 0.92);
-  border: 1px solid rgba(156, 148, 135, 0.2);
+  background: linear-gradient(180deg, #181422 0%, #110e17 100%);
+  border: 1px solid rgba(196, 154, 72, 0.26);
 }
 
 .hud-iron-frame {
-  background-color: rgba(14, 12, 19, 0.94);
-  border: 1px solid rgba(212, 166, 74, 0.42);
+  background: linear-gradient(180deg, rgba(26, 21, 36, 0.96) 0%, rgba(14, 11, 20, 0.98) 100%);
+  border: 1.5px solid rgba(212, 166, 74, 0.62);
   box-shadow:
-    0 10px 26px rgba(0, 0, 0, 0.78),
-    inset 0 1px 0 rgba(248, 227, 168, 0.14),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.75);
+    0 10px 26px rgba(0, 0, 0, 0.82),
+    inset 0 1px 0 rgba(250, 227, 164, 0.22),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.85);
 }
 
 .hud-bar-sheen {
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.24) 0%,
-    rgba(255, 255, 255, 0.04) 48%,
-    rgba(0, 0, 0, 0.28) 100%
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(255, 255, 255, 0.05) 48%,
+    rgba(0, 0, 0, 0.34) 100%
   );
+}
+
+/* Forged Input Style */
+.rpg-input {
+  background: linear-gradient(180deg, #0b0910 0%, #120f1a 100%);
+  border: 1px solid rgba(201, 154, 69, 0.36);
+  color: #f6eedb;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.7);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+.rpg-input:focus {
+  outline: none;
+  border-color: #f4d58d;
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.7),
+    0 0 0 1px rgba(155, 77, 255, 0.45);
+}
+.rpg-input::placeholder {
+  color: #6d6574;
 }
 
 .custom-scroll::-webkit-scrollbar {
@@ -89,15 +417,15 @@ body[data-reticle='true'] [data-testid='phaser-canvas-container'] canvas {
 }
 
 .custom-scroll::-webkit-scrollbar-track {
-  background: rgba(11, 10, 14, 0.8);
+  background: rgba(10, 8, 15, 0.85);
 }
 
 .custom-scroll::-webkit-scrollbar-thumb {
-  background: rgba(180, 151, 90, 0.35);
+  background: rgba(201, 154, 69, 0.42);
 }
 
 .custom-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(212, 166, 74, 0.6);
+  background: rgba(244, 213, 141, 0.72);
 }
 
 @keyframes rarityBurst {
@@ -131,7 +459,7 @@ body[data-reticle='true'] [data-testid='phaser-canvas-container'] canvas {
 }
 
 .animate-modal-enter {
-  animation: modalEnter 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: modalEnter 170ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes lowHpPulse {
@@ -192,7 +520,7 @@ body[data-reticle='true'] [data-testid='phaser-canvas-container'] canvas {
 }
 
 .animate-levelup-card-in {
-  animation: levelUpCardIn 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: levelUpCardIn 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes cardChosenPulse {
@@ -208,7 +536,7 @@ body[data-reticle='true'] [data-testid='phaser-canvas-container'] canvas {
 }
 
 .animate-card-chosen {
-  animation: cardChosenPulse 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: cardChosenPulse 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 @keyframes modalExitFade {
@@ -223,7 +551,7 @@ body[data-reticle='true'] [data-testid='phaser-canvas-container'] canvas {
 }
 
 .animate-modal-exit {
-  animation: modalExitFade 300ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  animation: modalExitFade 280ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
 
 @keyframes secretUnlockBurst {
@@ -319,6 +647,51 @@ body[data-reticle='true'] [data-testid='phaser-canvas-container'] canvas {
   animation: secretStripeSweep 540ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+@keyframes lootToastIn {
+  0% {
+    opacity: 0;
+    transform: translateX(22px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.animate-loot-toast-in {
+  animation: lootToastIn 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes rpgTimerDrain {
+  0% {
+    transform: scaleX(1);
+  }
+  100% {
+    transform: scaleX(0);
+  }
+}
+
+.animate-rpg-timer-drain {
+  transform-origin: left center;
+  animation-name: rpgTimerDrain;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@keyframes inventoryAlertPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(247, 222, 156, 0.42), 0 0 10px rgba(192, 132, 252, 0.32);
+  }
+  50% {
+    box-shadow: 0 0 0 3px rgba(247, 222, 156, 0.14), 0 0 16px rgba(192, 132, 252, 0.56);
+  }
+}
+
+.animate-inventory-alert {
+  animation: inventoryAlertPulse 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-rarity-burst,
   .animate-modal-enter,
@@ -332,7 +705,12 @@ body[data-reticle='true'] [data-testid='phaser-canvas-container'] canvas {
   .animate-secret-unlock-tricolor,
   .animate-secret-unlock-colorado,
   .animate-secret-stripe-sweep,
-  .animate-secret-ring {
+  .animate-secret-ring,
+  .animate-loot-toast-in,
+  .animate-inventory-alert {
     animation: none;
+  }
+  .rpg-btn-shell {
+    transition: none;
   }
 }

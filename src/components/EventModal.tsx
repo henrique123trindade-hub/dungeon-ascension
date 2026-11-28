@@ -1,5 +1,6 @@
 import type { ActiveEventPayload } from '../game/types';
-import { GoldCoinIcon } from './Icons';
+import { GoldCoinIcon, StoryIcon } from './Icons';
+import { RpgModalShell } from './ui/RpgPrimitives';
 
 interface EventModalProps {
   event: ActiveEventPayload;
@@ -8,48 +9,60 @@ interface EventModalProps {
 
 export function EventModal({ event, onSelectChoice }: EventModalProps) {
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/80 p-4">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={event.title}
-        className="dark-panel animate-modal-enter w-full max-w-xl p-6"
-      >
-        <div className="text-xs font-mono-num uppercase tracking-widest text-[#d4a64a]">
-          Evento da Masmorra
-        </div>
-        <h2 className="font-display text-2xl font-bold text-[#faf5eb] mt-1">{event.title}</h2>
-        <p className="text-sm text-[#c7bfb2] mt-2 leading-relaxed">{event.description}</p>
+    <RpgModalShell
+      title={event.title}
+      subtitle="Evento da Masmorra"
+      icon={<StoryIcon className="w-6 h-6" />}
+      ariaLabel={event.title}
+      maxWidthClass="max-w-xl"
+      heightClass="max-h-[88vh]"
+    >
+      <div className="p-5 sm:p-6 overflow-y-auto custom-scroll">
+        <p className="text-sm text-[#d7ccb8] leading-relaxed">{event.description}</p>
 
-        <div className="mt-5 flex flex-col gap-2.5">
+        <div className="mt-5 flex flex-col gap-3">
           {event.choices.map((ch) => (
             <button
               key={ch.id}
               type="button"
               disabled={ch.disabled}
               onClick={() => onSelectChoice(ch.id)}
-              className="w-full text-left p-4 bg-[#14111b] hover:bg-[#1f1a2b] disabled:opacity-40 disabled:cursor-not-allowed border border-[#d4a64a]/30 hover:border-[#d4a64a]/75 transition-colors cursor-pointer"
+              className={`group w-full text-left rpg-chamfer-sm p-[1.5px] transition-all duration-150 ${
+                ch.disabled
+                  ? 'rpg-bezel-disabled opacity-45 cursor-not-allowed'
+                  : 'rpg-bezel-gold-subtle hover:rpg-bezel-arcane cursor-pointer'
+              }`}
             >
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-display font-bold text-sm text-[#f8e3a8]">{ch.label}</span>
-                {ch.costGold !== undefined && (
-                  <span className="inline-flex items-center gap-1 font-mono-num text-xs text-[#facc15] shrink-0">
-                    <GoldCoinIcon className="w-3.5 h-3.5" />
-                    {ch.costGold} Ouro
+              <span
+                className={`rpg-chamfer-sm block p-4 w-full transition-colors ${
+                  ch.disabled
+                    ? 'bg-[#110e17]'
+                    : 'bg-gradient-to-b from-[#1a1526] to-[#110d19] group-hover:from-[#2d174c] group-hover:to-[#180d2a]'
+                }`}
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="font-display font-bold text-sm text-[#f7de9c] tracking-wide group-hover:text-white">
+                    {ch.label}
                   </span>
-                )}
-              </div>
-              <p className="text-xs text-[#b8afa1] mt-1">{ch.detail}</p>
-              {(ch.rewardText || ch.riskText) && (
-                <div className="mt-2 flex flex-wrap items-center gap-3 text-xs font-mono-num">
-                  {ch.rewardText && <span className="text-[#4ade80]">{ch.rewardText}</span>}
-                  {ch.riskText && <span className="text-[#f87171]">{ch.riskText}</span>}
+                  {ch.costGold !== undefined && (
+                    <span className="inline-flex items-center gap-1 font-mono-num text-xs text-[#facc15] shrink-0">
+                      <GoldCoinIcon className="w-3.5 h-3.5" />
+                      {ch.costGold} Ouro
+                    </span>
+                  )}
                 </div>
-              )}
+                <p className="text-xs text-[#c7bdb0] mt-1.5 leading-relaxed">{ch.detail}</p>
+                {(ch.rewardText || ch.riskText) && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-3 text-xs font-mono-num">
+                    {ch.rewardText && <span className="text-[#4ade80]">{ch.rewardText}</span>}
+                    {ch.riskText && <span className="text-[#f87171]">{ch.riskText}</span>}
+                  </div>
+                )}
+              </span>
             </button>
           ))}
         </div>
       </div>
-    </div>
+    </RpgModalShell>
   );
 }

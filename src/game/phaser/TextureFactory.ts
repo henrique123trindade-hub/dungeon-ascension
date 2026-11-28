@@ -3974,6 +3974,60 @@ function generatePropsAndPickups(scene: Phaser.Scene) {
     ctx.fill();
   });
 
+  // Soft radial glow aura for dropped equipment (dynamically tinted by rarity)
+  makeCanvas(scene, 'loot_aura_soft', 96, 96, (ctx) => {
+    const g = ctx.createRadialGradient(48, 48, 3, 48, 48, 46);
+    g.addColorStop(0, 'rgba(255,255,255,0.92)');
+    g.addColorStop(0.28, 'rgba(255,255,255,0.52)');
+    g.addColorStop(0.62, 'rgba(255,255,255,0.16)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 96, 96);
+  });
+
+  // Luminous radial glow mote for pooled loot particles (tinted by rarity with ADD blend)
+  makeCanvas(scene, 'loot_glow_mote', 24, 24, (ctx) => {
+    const g = ctx.createRadialGradient(12, 12, 1, 12, 12, 11.5);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.32, 'rgba(255,255,255,0.82)');
+    g.addColorStop(0.68, 'rgba(255,255,255,0.28)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 24, 24);
+  });
+
+  // Tapered vertical relic light pillar for Legendary & Mythic ground drops
+  makeCanvas(scene, 'loot_pillar_beam', 48, 176, (ctx) => {
+    // Outer soft halo column
+    const outer = ctx.createLinearGradient(0, 176, 0, 0);
+    outer.addColorStop(0, 'rgba(255,255,255,0.72)');
+    outer.addColorStop(0.25, 'rgba(255,255,255,0.42)');
+    outer.addColorStop(0.7, 'rgba(255,255,255,0.12)');
+    outer.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = outer;
+    ctx.beginPath();
+    ctx.moveTo(10, 176);
+    ctx.lineTo(18, 0);
+    ctx.lineTo(30, 0);
+    ctx.lineTo(38, 176);
+    ctx.closePath();
+    ctx.fill();
+
+    // Bright narrow core filament
+    const core = ctx.createLinearGradient(0, 176, 0, 12);
+    core.addColorStop(0, 'rgba(255,255,255,0.98)');
+    core.addColorStop(0.38, 'rgba(255,255,255,0.65)');
+    core.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.moveTo(20, 176);
+    ctx.lineTo(22.5, 14);
+    ctx.lineTo(25.5, 14);
+    ctx.lineTo(28, 176);
+    ctx.closePath();
+    ctx.fill();
+  });
+
   // Ancient Memory Fragment Relic Shrine (56x64)
   makeCanvas(scene, 'prop_memory_fragment', 56, 64, (ctx) => {
     const cx = 28;

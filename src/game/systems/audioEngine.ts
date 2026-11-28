@@ -442,7 +442,7 @@ class AudioEngine {
     this.playTone({ type: 'sawtooth', freqStart: 155, freqEnd: 52, duration: 0.18, gain: 0.22 });
   }
 
-  public playPickup(kind: 'xp' | 'gold' | 'crystal' | 'gear') {
+  public playPickup(kind: 'xp' | 'gold' | 'crystal' | 'gear', rarity?: Rarity) {
     if (kind === 'xp') {
       this.playTone({ type: 'sine', freqStart: this.pitchJitter(640), freqEnd: 880, duration: 0.07, gain: 0.07 });
     } else if (kind === 'gold') {
@@ -451,8 +451,58 @@ class AudioEngine {
       this.playTone({ type: 'sine', freqStart: 740, freqEnd: 1180, duration: 0.15, gain: 0.14 });
       this.playTone({ type: 'sine', freqStart: 1180, freqEnd: 1560, duration: 0.14, gain: 0.11, delay: 0.06 });
     } else {
-      this.playTone({ type: 'triangle', freqStart: 520, freqEnd: 780, duration: 0.14, gain: 0.15 });
-      this.playTone({ type: 'triangle', freqStart: 780, freqEnd: 1040, duration: 0.18, gain: 0.13, delay: 0.08 });
+      const r = rarity ?? 'common';
+      if (r === 'mythic') {
+        this.playTone({ type: 'sine', freqStart: 220, freqEnd: 330, duration: 0.36, gain: 0.14 });
+        [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((n, idx) => {
+          this.playTone({
+            type: idx >= 2 ? 'triangle' : 'sine',
+            freqStart: n,
+            freqEnd: n * 1.03,
+            duration: 0.28,
+            gain: 0.15,
+            delay: idx * 0.05,
+          });
+        });
+      } else if (r === 'legendary') {
+        this.playTone({ type: 'sine', freqStart: 247, freqEnd: 330, duration: 0.28, gain: 0.12 });
+        [493.88, 659.25, 783.99, 987.77].forEach((n, idx) => {
+          this.playTone({
+            type: 'triangle',
+            freqStart: n,
+            freqEnd: n * 1.02,
+            duration: 0.24,
+            gain: 0.14,
+            delay: idx * 0.055,
+          });
+        });
+      } else if (r === 'epic') {
+        this.playTone({ type: 'triangle', freqStart: 587, freqEnd: 784, duration: 0.15, gain: 0.14 });
+        this.playTone({ type: 'sine', freqStart: 784, freqEnd: 1046, duration: 0.18, gain: 0.13, delay: 0.06 });
+        this.playTone({ type: 'triangle', freqStart: 1046, freqEnd: 1175, duration: 0.2, gain: 0.11, delay: 0.11 });
+      } else if (r === 'rare') {
+        this.playTone({ type: 'triangle', freqStart: 554, freqEnd: 740, duration: 0.13, gain: 0.14 });
+        this.playTone({ type: 'sine', freqStart: 740, freqEnd: 988, duration: 0.17, gain: 0.12, delay: 0.065 });
+      } else {
+        // Common / Uncommon crisp metallic relic pickup chime
+        this.playTone({ type: 'triangle', freqStart: this.pitchJitter(510, 0.04), freqEnd: 740, duration: 0.11, gain: 0.13 });
+        this.playTone({ type: 'sine', freqStart: 740, freqEnd: 940, duration: 0.13, gain: 0.11, delay: 0.055 });
+      }
+    }
+  }
+
+  public playLootDrop(rarity: Rarity) {
+    if (rarity === 'mythic') {
+      this.playTone({ type: 'sine', freqStart: 165, freqEnd: 247, duration: 0.42, gain: 0.15 });
+      this.playTone({ type: 'triangle', freqStart: 659, freqEnd: 988, duration: 0.26, gain: 0.15, delay: 0.03 });
+      this.playTone({ type: 'sine', freqStart: 988, freqEnd: 1318, duration: 0.34, gain: 0.14, delay: 0.1 });
+    } else if (rarity === 'legendary') {
+      this.playTone({ type: 'triangle', freqStart: 523, freqEnd: 784, duration: 0.22, gain: 0.14 });
+      this.playTone({ type: 'sine', freqStart: 784, freqEnd: 1046, duration: 0.28, gain: 0.13, delay: 0.08 });
+    } else if (rarity === 'epic') {
+      this.playTone({ type: 'triangle', freqStart: 622, freqEnd: 830, duration: 0.16, gain: 0.1 });
+    } else if (rarity === 'rare') {
+      this.playTone({ type: 'sine', freqStart: 698, freqEnd: 880, duration: 0.12, gain: 0.08 });
     }
   }
 

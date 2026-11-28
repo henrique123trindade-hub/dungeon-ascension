@@ -380,13 +380,27 @@ export function getTitleLabel(titleId: string): string {
   return PLAYER_TITLES.find((t) => t.id === titleId)?.label ?? 'Iniciante da Masmorra';
 }
 
+const VALID_CLASS_SET = new Set<ClassId>([
+  'warrior',
+  'assassin',
+  'mage',
+  'necromancer',
+  'archer',
+  'slatt',
+  'farid',
+  'baldasso',
+]);
+
 export function computeFavoriteClass(save: SaveData): ClassId {
-  if (save.records.length === 0) return save.selectedClass;
+  const fallback: ClassId = VALID_CLASS_SET.has(save.selectedClass) ? save.selectedClass : 'warrior';
+  if (save.records.length === 0) return fallback;
   const counts = new Map<ClassId, number>();
   for (const r of save.records) {
-    counts.set(r.classId, (counts.get(r.classId) ?? 0) + 1);
+    if (r && VALID_CLASS_SET.has(r.classId)) {
+      counts.set(r.classId, (counts.get(r.classId) ?? 0) + 1);
+    }
   }
-  let bestClass: ClassId = save.selectedClass;
+  let bestClass: ClassId = fallback;
   let bestCount = -1;
   for (const [cls, count] of counts.entries()) {
     if (count > bestCount) {

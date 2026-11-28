@@ -22,7 +22,8 @@ import {
   type LevelUpGuardState,
 } from '../game/systems/levelUpGuard';
 import type { UpgradeOption } from '../game/types';
-import { SkillIcon } from './Icons';
+import { PowerUpArrowIcon, SkillIcon, SparkleRuneIcon } from './Icons';
+import { RpgDivider } from './ui/RpgPrimitives';
 
 interface LevelUpModalProps {
   offer: LevelUpOfferPayload;
@@ -206,10 +207,10 @@ export function LevelUpModal({
       : phase === 'selecting_next'
         ? 'Carregando próxima ascensão...'
         : !timerReady
-          ? 'Preparando opções...'
+          ? 'Manifestando fragmentos do Núcleo...'
           : waitingRelease
             ? 'Solte o botão do mouse para escolher'
-            : 'Clique em uma carta ou pressione 1, 2 ou 3 para escolher imediatamente.';
+            : 'Clique em uma relíquia ou pressione 1, 2 ou 3 para absorver.';
 
   return (
     <div
@@ -217,7 +218,7 @@ export function LevelUpModal({
       data-locked={unlocked ? 'false' : 'true'}
       onPointerMove={handleBackdropPointerMove}
       onContextMenu={(e) => e.preventDefault()}
-      className={`fixed inset-0 z-40 flex items-center justify-center bg-black/82 p-4 sm:p-6 select-none ${
+      className={`fixed inset-0 z-40 flex items-center justify-center bg-[#040308]/86 p-4 sm:p-6 select-none ${
         phase === 'exiting' ? 'animate-modal-exit pointer-events-none' : ''
       }`}
     >
@@ -227,31 +228,32 @@ export function LevelUpModal({
         aria-label="Subiu de Nível"
         className="w-full max-w-4xl flex flex-col items-center animate-modal-enter"
       >
-        <div className="text-center mb-5 w-full max-w-md">
-          <div className="font-mono-num text-xs tracking-[0.25em] uppercase text-[#d4a64a] flex items-center justify-center gap-2">
+        <div className="text-center mb-5 w-full max-w-lg">
+          <div className="font-mono-num text-xs tracking-[0.24em] uppercase text-[#e5bd6c] flex items-center justify-center gap-2">
             <span>
-              Nível {offer.level} Alcançado · Sorte {luck}
+              ◆ Nível {offer.level} Alcançado · Sorte {luck}
             </span>
             {offer.pendingCount > 0 && (
-              <span className="px-1.5 py-0.5 bg-[#d4a64a]/15 border border-[#d4a64a]/45 text-[#f6d98c] text-[10px] tracking-wider">
+              <span className="px-2 py-0.5 bg-[#2a124a] border border-[#c084fc]/65 text-[#f3d4ff] text-[10px] tracking-wider">
                 +{offer.pendingCount} pendente{offer.pendingCount > 1 ? 's' : ''}
               </span>
             )}
           </div>
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#faf5eb] mt-1 tracking-wide">
+          <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#f7e7c1] mt-1 tracking-[0.1em] uppercase hud-text-shadow">
             Escolha sua Ascensão
           </h2>
           {hasMythicOrLegendary && (
-            <p className="text-xs font-semibold text-[#f59e0b] mt-1.5 tracking-wide">
-              Relíquia de raridade superior manifestada nesta evolução
+            <p className="text-xs font-semibold text-[#f59e0b] mt-1 tracking-wide">
+              ◆ Relíquia de raridade superior manifestada pelo Núcleo ◆
             </p>
           )}
-          <div className="mt-3 h-0.5 w-full bg-white/10 overflow-hidden">
+          <RpgDivider className="max-w-sm mx-auto" />
+          <div className="h-1 w-full max-w-sm mx-auto bg-[#0c0913] border border-[#c99a45]/35 overflow-hidden">
             <div
               className="h-full transition-[background-color] duration-200"
               style={{
                 width: `${lockProgressPct}%`,
-                backgroundColor: unlocked ? '#d4a64a' : waitingRelease ? '#f59e0b' : 'rgba(212,166,74,0.5)',
+                backgroundColor: unlocked ? '#d4a64a' : waitingRelease ? '#f59e0b' : '#9333ea',
               }}
             />
           </div>
@@ -275,7 +277,7 @@ export function LevelUpModal({
                 data-chosen={isChosen ? 'true' : 'false'}
                 onPointerDown={(e) => handleCardPointerDown(e, opt)}
                 onPointerUp={(e) => handleCardPointerUp(e, opt)}
-                className={`group relative text-left p-5 flex flex-col justify-between transition-all duration-200 animate-levelup-card-in ${
+                className={`group relative rpg-chamfer-md p-[2px] text-left transition-all duration-150 animate-levelup-card-in ${
                   isChosen
                     ? 'animate-card-chosen z-10'
                     : isOtherChosen
@@ -285,80 +287,95 @@ export function LevelUpModal({
                         : 'opacity-55 saturate-75 cursor-default'
                 }`}
                 style={{
-                  backgroundColor: meta.bg,
-                  border: `${isSpecial || isChosen ? '2px' : '1px'} solid ${isChosen ? '#faf5eb' : meta.border}`,
-                  boxShadow: isChosen
-                    ? `0 20px 44px rgba(0,0,0,0.9), 0 0 30px ${meta.color}70`
+                  background: isChosen
+                    ? 'linear-gradient(180deg, #fff5d1, #e5bd6c, #a855f7)'
+                    : `linear-gradient(180deg, ${meta.color}, ${meta.border}, #4a3519)`,
+                  filter: isChosen
+                    ? `drop-shadow(0 0 18px ${meta.color}88) drop-shadow(0 16px 30px rgba(0,0,0,0.9))`
                     : isSpecial
-                      ? `0 18px 42px rgba(0,0,0,0.85), 0 0 28px ${meta.color}40`
-                      : '0 14px 30px rgba(0,0,0,0.75)',
+                      ? `drop-shadow(0 0 12px ${meta.color}50) drop-shadow(0 14px 26px rgba(0,0,0,0.85))`
+                      : 'drop-shadow(0 12px 24px rgba(0,0,0,0.8))',
                   animationDelay: `${idx * 55}ms`,
                 }}
               >
-                <div>
-                  <div className="flex items-center justify-between gap-2 text-xs font-mono-num">
-                    <span className="font-bold uppercase tracking-wider" style={{ color: meta.color }}>
-                      {meta.label}
-                    </span>
-                    <span className="text-[#9c9487]">[{idx + 1}]</span>
-                  </div>
-
-                  <div className="mt-4 flex items-center gap-3">
-                    <div
-                      className="w-11 h-11 bg-[#0b0a0e]/85 border flex items-center justify-center shrink-0"
-                      style={{ borderColor: meta.border, color: skillDef ? skillDef.color : meta.color }}
-                    >
-                      {opt.skillId ? (
-                        <SkillIcon skillId={opt.skillId} className="w-6 h-6" />
-                      ) : opt.kind === 'multiplier' ? (
-                        <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.9">
-                          <path
-                            d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.9L12 16.5 6.8 19.2l1-5.9-4.3-4.1 5.9-.9L12 3z"
-                            fill="currentColor"
-                            fillOpacity="0.25"
-                          />
-                        </svg>
-                      ) : (
-                        <svg viewBox="0 0 24 24" className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="1.9">
-                          <path d="M12 19V5m0 0l-5 5m5-5l5 5" strokeLinecap="round" strokeLinejoin="round" />
-                        </svg>
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="font-display font-bold text-base text-[#faf5eb] leading-snug">{opt.title}</div>
-                      <div className="text-xs text-[#b8afa1] mt-0.5">{opt.subtitle}</div>
-                    </div>
-                  </div>
-
-                  <p className="mt-4 text-sm text-[#ddd6c9] leading-relaxed">{opt.description}</p>
-
-                  {highlights.length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-1.5">
-                      {highlights.map((tag) => (
-                        <span
-                          key={tag}
-                          className="text-[11px] font-mono-num px-2 py-0.5 bg-[#0b0a0e]/75 border border-white/10 text-[#e8e3d9] transition-colors group-hover:border-white/30 group-hover:text-white"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {opt.synergyHint && !highlights.includes(opt.synergyHint) && (
-                    <div className="mt-3 pt-2.5 border-t border-white/10 text-xs font-semibold text-[#e9d5ff]">
-                      {opt.synergyHint}
-                    </div>
-                  )}
-                </div>
-
                 <div
-                  className={`mt-5 pt-3 border-t border-white/10 text-xs font-display font-bold tracking-wider uppercase text-center transition-colors ${
-                    unlocked ? 'group-hover:text-white' : 'opacity-60'
-                  }`}
-                  style={{ color: isChosen ? '#faf5eb' : meta.color }}
+                  className="rpg-stone-surface rpg-chamfer-md h-full p-5 flex flex-col justify-between transition-colors"
+                  style={{
+                    backgroundImage: `radial-gradient(ellipse at 50% 0%, ${meta.color}22 0%, transparent 56%), linear-gradient(180deg, #1d172a 0%, #120e1b 58%, #0b0912 100%)`,
+                  }}
                 >
-                  {isChosen ? 'Melhoria Aplicada' : unlocked ? 'Selecionar Melhoria' : 'Aguarde...'}
+                  <div>
+                    <div className="flex items-center justify-between gap-2 text-xs font-mono-num">
+                      <span className="font-bold uppercase tracking-[0.16em]" style={{ color: meta.color }}>
+                        ◆ {meta.label}
+                      </span>
+                      <span className="px-1.5 py-0.5 bg-[#0a0810] border border-[#c99a45]/45 text-[#f7de9c] text-[10px] font-bold">
+                        {idx + 1}
+                      </span>
+                    </div>
+
+                    <div className="mt-4 flex items-center gap-3">
+                      <div
+                        className="rpg-chamfer-sm p-[1.5px] shrink-0"
+                        style={{ background: `linear-gradient(180deg, #f7de9c, ${meta.color})` }}
+                      >
+                        <div
+                          className="rpg-chamfer-sm w-12 h-12 bg-[#0e0b16] flex items-center justify-center"
+                          style={{ color: skillDef ? skillDef.color : meta.color }}
+                        >
+                          {opt.skillId ? (
+                            <SkillIcon skillId={opt.skillId} className="w-7 h-7" />
+                          ) : opt.kind === 'multiplier' ? (
+                            <SparkleRuneIcon className="w-6 h-6" />
+                          ) : (
+                            <PowerUpArrowIcon className="w-6 h-6" />
+                          )}
+                        </div>
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-display font-bold text-base text-[#f7e7c1] leading-snug">
+                          {opt.title}
+                        </div>
+                        <div className="text-xs text-[#b7aa97] mt-0.5">{opt.subtitle}</div>
+                      </div>
+                    </div>
+
+                    <p className="mt-4 text-sm text-[#e0d6c4] leading-relaxed">{opt.description}</p>
+
+                    {highlights.length > 0 && (
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        {highlights.map((tag) => (
+                          <span
+                            key={tag}
+                            className="text-[11px] font-mono-num px-2 py-0.5 bg-[#0b0912]/90 border border-[#c99a45]/30 text-[#f2ead9] transition-colors group-hover:border-[#f7de9c]/60 group-hover:text-white"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {opt.synergyHint && !highlights.includes(opt.synergyHint) && (
+                      <div className="mt-3 pt-2.5 border-t border-[#c084fc]/25 text-xs font-semibold text-[#e9d5ff]">
+                        ◆ {opt.synergyHint}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="mt-5 pt-3 border-t border-[#c99a45]/25">
+                    <div
+                      className={`rpg-chamfer-xs py-2 text-xs font-display font-bold tracking-[0.14em] uppercase text-center transition-colors ${
+                        isChosen
+                          ? 'bg-[#4f1e88] text-white'
+                          : unlocked
+                            ? 'bg-[#1a1428] group-hover:bg-[#491b7e] group-hover:text-white'
+                            : 'bg-[#121018] opacity-60'
+                      }`}
+                      style={{ color: isChosen ? '#ffffff' : meta.color }}
+                    >
+                      {isChosen ? 'Fragmento Absorvido' : unlocked ? 'Absorver Poder' : 'Aguarde...'}
+                    </div>
+                  </div>
                 </div>
               </button>
             );
@@ -367,8 +384,8 @@ export function LevelUpModal({
 
         <p
           data-testid="levelup-status"
-          className={`mt-4 text-xs transition-colors ${
-            waitingRelease ? 'text-[#f59e0b] font-medium' : 'text-[#9c9487]'
+          className={`mt-4 text-xs transition-colors hud-text-shadow ${
+            waitingRelease ? 'text-[#f59e0b] font-semibold' : 'text-[#b7aa97]'
           }`}
         >
           {statusText}

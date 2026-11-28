@@ -59,6 +59,10 @@ service cloud.firestore {
       return (v is int || v is float) && v >= minVal && v <= maxVal;
     }
 
+    function isNumber(v) {
+      return v is int || v is float;
+    }
+
     function isValidStringList(arr, maxLen) {
       return arr is list
         && arr.size() <= maxLen
@@ -68,7 +72,7 @@ service cloud.firestore {
     function isValidIntList(arr, maxLen) {
       return arr is list
         && arr.size() <= maxLen
-        && (arr.size() == 0 || (arr[0] is int && arr[0] >= 0 && arr[0] <= 100));
+        && (arr.size() == 0 || isValidNum(arr[0], 0, 100));
     }
 
     function isValidNarrativeProgress(n) {
@@ -103,13 +107,13 @@ service cloud.firestore {
         && u.keys().hasOnly([
           'startingDamage', 'startingHp', 'luck', 'xpGain', 'goldGain', 'resistance', 'rareLootChance'
         ])
-        && isValidInt(u.startingDamage, 0, 25)
-        && isValidInt(u.startingHp, 0, 25)
-        && isValidInt(u.luck, 0, 20)
-        && isValidInt(u.xpGain, 0, 20)
-        && isValidInt(u.goldGain, 0, 20)
-        && isValidInt(u.resistance, 0, 20)
-        && isValidInt(u.rareLootChance, 0, 15);
+        && isValidNum(u.startingDamage, 0, 25)
+        && isValidNum(u.startingHp, 0, 25)
+        && isValidNum(u.luck, 0, 20)
+        && isValidNum(u.xpGain, 0, 20)
+        && isValidNum(u.goldGain, 0, 20)
+        && isValidNum(u.resistance, 0, 20)
+        && isValidNum(u.rareLootChance, 0, 15);
     }
 
     function isValidSettings(s) {
@@ -218,19 +222,19 @@ service cloud.firestore {
         ])
         && data.uid == uid
         && data.uid == request.auth.uid
-        && isValidInt(data.saveVersion, 1, 10000000)
+        && isValidNum(data.saveVersion, 1, 10000000)
         && data.schemaVersion == 1
-        && isValidInt(data.crystals, 0, 10000000)
-        && isValidInt(data.totalCrystalsEarned, 0, 50000000)
-        && isValidInt(data.ascensionLevel, 0, 1000)
+        && isValidNum(data.crystals, 0, 10000000)
+        && isValidNum(data.totalCrystalsEarned, 0, 50000000)
+        && isValidNum(data.ascensionLevel, 0, 1000)
         && isValidClassId(data.selectedClass)
         && isValidPermanentUpgrades(data.permanentUpgrades)
-        && isValidInt(data.bestFloor, 0, 9999)
-        && isValidInt(data.bestLevel, 1, 9999)
-        && isValidInt(data.totalKills, 0, 100000000)
-        && isValidInt(data.totalBossKills, 0, 10000000)
-        && isValidInt(data.totalRuns, 0, 1000000)
-        && isValidInt(data.totalPlayTimeSec, 0, 1000000000)
+        && isValidNum(data.bestFloor, 0, 9999)
+        && isValidNum(data.bestLevel, 1, 9999)
+        && isValidNum(data.totalKills, 0, 100000000)
+        && isValidNum(data.totalBossKills, 0, 10000000)
+        && isValidNum(data.totalRuns, 0, 1000000)
+        && isValidNum(data.totalPlayTimeSec, 0, 1000000000)
         && data.bestiaryKills is map && data.bestiaryKills.size() <= 64
         && isValidStringList(data.discoveredSynergies, 16)
         && isValidStringList(data.unlockedAchievements, 64)
@@ -346,13 +350,13 @@ service cloud.firestore {
               'achievementsCount', 'favoriteClass', 'updatedAt', 'lastLoginAt'
             ])
             && (incoming().lastLoginAt == existing().lastLoginAt || incoming().lastLoginAt == request.time)
-            && incoming().bestFloor >= existing().bestFloor
-            && incoming().bestLevel >= existing().bestLevel
-            && incoming().totalKills >= existing().totalKills
-            && incoming().totalBossKills >= existing().totalBossKills
-            && incoming().totalRuns >= existing().totalRuns
-            && incoming().totalPlayTimeSec >= existing().totalPlayTimeSec
-            && incoming().ascensionLevel >= existing().ascensionLevel
+            && (!('bestFloor' in existing()) || !isNumber(existing().bestFloor) || incoming().bestFloor >= existing().bestFloor)
+            && (!('bestLevel' in existing()) || !isNumber(existing().bestLevel) || incoming().bestLevel >= existing().bestLevel)
+            && (!('totalKills' in existing()) || !isNumber(existing().totalKills) || incoming().totalKills >= existing().totalKills)
+            && (!('totalBossKills' in existing()) || !isNumber(existing().totalBossKills) || incoming().totalBossKills >= existing().totalBossKills)
+            && (!('totalRuns' in existing()) || !isNumber(existing().totalRuns) || incoming().totalRuns >= existing().totalRuns)
+            && (!('totalPlayTimeSec' in existing()) || !isNumber(existing().totalPlayTimeSec) || incoming().totalPlayTimeSec >= existing().totalPlayTimeSec)
+            && (!('ascensionLevel' in existing()) || !isNumber(existing().ascensionLevel) || incoming().ascensionLevel >= existing().ascensionLevel)
           )
           ||
           // Action 3: Explicit player-initiated progress reset
@@ -429,42 +433,45 @@ service cloud.firestore {
         allow update: if isVerifiedOwner(uid)
           && isValidId(uid)
           && isValidPlayerCloudSave(incoming(), uid)
-          && incoming().uid == existing().uid
-          && incoming().saveVersion >= existing().saveVersion
+          && (!('uid' in existing()) || !(existing().uid is string) || incoming().uid == existing().uid)
+          && (!('saveVersion' in existing()) || !isNumber(existing().saveVersion) || existing().saveVersion > 10000000 || incoming().saveVersion >= existing().saveVersion)
           && incoming().updatedAt == request.time
           && (
-            // Action 1: Normal progression sync & settings/upgrades/codes save
+            // Action 1: Normal progression sync & settings/upgrades/codes/narrative save
             (
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'saveVersion', 'crystals', 'totalCrystalsEarned', 'ascensionLevel',
+                'saveVersion', 'schemaVersion', 'crystals', 'totalCrystalsEarned', 'ascensionLevel',
                 'selectedClass', 'permanentUpgrades', 'bestFloor', 'bestLevel',
                 'totalKills', 'totalBossKills', 'totalRuns', 'totalPlayTimeSec',
                 'bestiaryKills', 'discoveredSynergies', 'unlockedAchievements',
                 'claimedAchievements', 'redeemedCodes', 'unlockedSecretClasses',
-                'records', 'settings', 'narrative', 'updatedAt'
+                'records', 'settings', 'narrative', 'updatedAt', 'version'
               ])
-              && incoming().totalCrystalsEarned >= existing().totalCrystalsEarned
-              && incoming().bestFloor >= existing().bestFloor
-              && incoming().bestLevel >= existing().bestLevel
-              && incoming().totalKills >= existing().totalKills
-              && incoming().totalBossKills >= existing().totalBossKills
-              && incoming().totalRuns >= existing().totalRuns
-              && incoming().totalPlayTimeSec >= existing().totalPlayTimeSec
-              && incoming().ascensionLevel >= existing().ascensionLevel
-              && incoming().redeemedCodes.hasAll(existing().redeemedCodes)
-              && incoming().unlockedSecretClasses.hasAll(existing().unlockedSecretClasses)
+              && (!('totalCrystalsEarned' in existing()) || !isNumber(existing().totalCrystalsEarned) || existing().totalCrystalsEarned > 50000000 || incoming().totalCrystalsEarned >= existing().totalCrystalsEarned)
+              && (!('bestFloor' in existing()) || !isNumber(existing().bestFloor) || existing().bestFloor > 9999 || incoming().bestFloor >= existing().bestFloor)
+              && (!('bestLevel' in existing()) || !isNumber(existing().bestLevel) || existing().bestLevel > 9999 || incoming().bestLevel >= existing().bestLevel)
+              && (!('totalKills' in existing()) || !isNumber(existing().totalKills) || existing().totalKills > 100000000 || incoming().totalKills >= existing().totalKills)
+              && (!('totalBossKills' in existing()) || !isNumber(existing().totalBossKills) || existing().totalBossKills > 10000000 || incoming().totalBossKills >= existing().totalBossKills)
+              && (!('totalRuns' in existing()) || !isNumber(existing().totalRuns) || existing().totalRuns > 1000000 || incoming().totalRuns >= existing().totalRuns)
+              && (!('totalPlayTimeSec' in existing()) || !isNumber(existing().totalPlayTimeSec) || existing().totalPlayTimeSec > 1000000000 || incoming().totalPlayTimeSec >= existing().totalPlayTimeSec)
+              && (!('ascensionLevel' in existing()) || !isNumber(existing().ascensionLevel) || existing().ascensionLevel > 1000 || incoming().ascensionLevel >= existing().ascensionLevel)
+              && (!('redeemedCodes' in existing()) || !(existing().redeemedCodes is list) || existing().redeemedCodes.size() == 0 || existing().redeemedCodes.size() > 64 || incoming().redeemedCodes.hasAll(existing().redeemedCodes))
+              && (!('unlockedSecretClasses' in existing()) || !(existing().unlockedSecretClasses is list) || existing().unlockedSecretClasses.size() == 0 || existing().unlockedSecretClasses.size() > 16 || incoming().unlockedSecretClasses.hasAll(existing().unlockedSecretClasses))
             )
             ||
             // Action 2: Explicit player-initiated save reset (resets progression while preserving permanent secret classes & incrementing saveVersion)
             (
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'saveVersion', 'crystals', 'totalCrystalsEarned', 'ascensionLevel',
+                'saveVersion', 'schemaVersion', 'crystals', 'totalCrystalsEarned', 'ascensionLevel',
                 'selectedClass', 'permanentUpgrades', 'bestFloor', 'bestLevel',
                 'totalKills', 'totalBossKills', 'totalRuns', 'totalPlayTimeSec',
                 'bestiaryKills', 'discoveredSynergies', 'unlockedAchievements',
-                'claimedAchievements', 'records', 'updatedAt'
+                'claimedAchievements', 'redeemedCodes', 'unlockedSecretClasses',
+                'records', 'settings', 'narrative', 'updatedAt', 'version'
               ])
-              && incoming().saveVersion > existing().saveVersion
+              && (!('saveVersion' in existing()) || !isNumber(existing().saveVersion) || existing().saveVersion >= 10000000 || incoming().saveVersion > existing().saveVersion)
+              && (!('redeemedCodes' in existing()) || !(existing().redeemedCodes is list) || existing().redeemedCodes.size() == 0 || existing().redeemedCodes.size() > 64 || incoming().redeemedCodes.hasAll(existing().redeemedCodes))
+              && (!('unlockedSecretClasses' in existing()) || !(existing().unlockedSecretClasses is list) || existing().unlockedSecretClasses.size() == 0 || existing().unlockedSecretClasses.size() > 16 || incoming().unlockedSecretClasses.hasAll(existing().unlockedSecretClasses))
               && incoming().crystals == 25
               && incoming().totalCrystalsEarned == 25
               && incoming().ascensionLevel == 0

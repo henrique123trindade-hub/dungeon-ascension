@@ -28,6 +28,9 @@ import {
   RARITY_META,
   xpForLevel,
 } from '../systems/balance';
+import { getLootVisualProfile } from '../systems/lootDiscovery';
+import { computeLootPulseState, getLootGlowProfile } from '../systems/lootGlowConfig';
+import { LootGlowDebugStats, LootParticleGlowSystem } from './LootParticleGlowSystem';
 import type {
   ActiveEventPayload,
   ActiveSkillSlotHUD,
@@ -41,6 +44,7 @@ import type {
   EquipmentItem,
   EquipmentSlot,
   PermanentUpgrades,
+  Rarity,
   RunHUDSnapshot,
   RunSummarySnapshot,
   SaveData,
@@ -190,6 +194,14 @@ interface PickupEntity {
   x: number;
   y: number;
   life: number;
+  spawnAge?: number;
+  glowEmitterId?: number;
+  auraSprite?: Phaser.GameObjects.Sprite;
+  ringGfx?: Phaser.GameObjects.Arc;
+  outerRuneRing?: Phaser.GameObjects.Arc;
+  beamSprite?: Phaser.GameObjects.Sprite;
+  labelContainer?: Phaser.GameObjects.Container;
+  labelAlpha?: number;
 }
 
 interface InteractableEntity {
@@ -275,6 +287,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
   private activeSynergies: SynergyId[] = [];
   private equipped: Partial<Record<EquipmentSlot, EquipmentItem>> = {};
   private inventory: EquipmentItem[] = [];
+  private playerEquippedInRun = false;
   private computedStats!: ComputedPlayerStats;
 
   // Buffs & Floor state
@@ -367,6 +380,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
   private minions: ShadowMinion[] = [];
   private hazards: GroundHazard[] = [];
   private pickups: PickupEntity[] = [];
+  private lootGlowSystem?: LootParticleGlowSystem;
   private interactables: InteractableEntity[] = [];
   private particlePool: PooledParticle[] = [];
   private particleCursor = 0;
@@ -567,6 +581,8 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       if (this.keyUpHandler) window.removeEventListener('keyup', this.keyUpHandler);
       if (this.pointerMoveWindowHandler) window.removeEventListener('pointermove', this.pointerMoveWindowHandler);
       this.targetingRenderer?.destroy();
+      this.lootGlowSystem?.destroy();
+      this.lootGlowSystem = undefined;
       phaserBridge.unregisterController();
     });
 
@@ -609,6 +625,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       });
     }
 
+    this.lootGlowSystem?.destroy();
+    this.lootGlowSystem = new LootParticleGlowSystem(this, this.settings.graphicsQuality);
+
     this.damageTextPool = [];
     for (let i = 0; i < 48; i++) {
       const txt = this.add
@@ -638,6 +657,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
   public applySettings(settings: SettingsData) {
     this.settings = { ...settings };
     audioEngine.applySettings(this.settings);
+    this.lootGlowSystem?.setGraphicsQuality(this.settings.graphicsQuality);
   }
 
   public clearHeldInputs() {
@@ -739,6 +759,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.activeSynergies = [];
     this.equipped = {};
     this.inventory = [];
+    this.playerEquippedInRun = false;
     this.levelUpPendingQueue = 0;
     this.postModalClickSuppressTimer = 0;
     this.furyTimer = 0;
@@ -920,9 +941,10 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.hazards = [];
 
     for (const pk of this.pickups) {
-      pk.sprite.destroy();
+      this.destroyPickupVisuals(pk);
     }
     this.pickups = [];
+    this.lootGlowSystem?.clearAll();
 
     for (const it of this.interactables) {
       it.sprite.destroy();
@@ -1565,6 +1587,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.updateMinions(dt);
     this.updateHazards(dt);
     this.updatePickups(dt);
+    this.lootGlowSystem?.update(dt, this.cameras.main.worldView);
     this.updatePools(dt);
     this.updateTimedChallengeAndPortal(dt);
     this.drawTelegraphsAndBeams();
@@ -4408,14 +4431,14 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         luck: this.computedStats.luck + this.permanentUpgrades.rareLootChance * 8,
         minRarity: isBoss ? (e.bossDef!.isMegaBoss ? 'epic' : 'rare') : e.eliteMod ? 'uncommon' : undefined,
       });
-      this.spawnPickup('gear', x - 14, y + 14, 1, item);
+      this.spawnPickup('gear', x - 14, y + 14, 1, item, 'enemy');
       if (isBoss && e.bossDef!.isMegaBoss) {
         const bonusItem = generateEquipmentItem({
           floor: this.floor + 5,
           luck: this.computedStats.luck + 40,
           minRarity: 'legendary',
         });
-        this.spawnPickup('gear', x + 22, y - 10, 1, bonusItem);
+        this.spawnPickup('gear', x + 22, y - 10, 1, bonusItem, 'enemy');
       }
     }
   }
@@ -4586,12 +4609,88 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     });
   }
 
+  private destroyPickupVisuals(pk: PickupEntity) {
+    if (pk.glowEmitterId !== undefined) {
+      this.lootGlowSystem?.unregisterDrop(pk.glowEmitterId);
+      pk.glowEmitterId = undefined;
+    }
+    pk.sprite.destroy();
+    pk.auraSprite?.destroy();
+    pk.ringGfx?.destroy();
+    pk.outerRuneRing?.destroy();
+    pk.beamSprite?.destroy();
+    pk.labelContainer?.destroy();
+  }
+
+  private createGearGroundLabel(x: number, y: number, item: EquipmentItem): Phaser.GameObjects.Container {
+    const meta = RARITY_META[item.rarity];
+    const colorInt = Phaser.Display.Color.HexStringToColor(meta.color).color;
+
+    const rarityTag = this.add
+      .text(0, -10, `◆ ${meta.label.toUpperCase()}`, {
+        fontFamily: 'Cinzel, Georgia, serif',
+        fontSize: '9px',
+        fontStyle: 'bold',
+        color: meta.color,
+        stroke: '#07050b',
+        strokeThickness: 2,
+      })
+      .setOrigin(0.5, 0.5);
+
+    const nameText = this.add
+      .text(0, 4, item.name, {
+        fontFamily: 'Inter, system-ui, sans-serif',
+        fontSize: '11px',
+        fontStyle: 'bold',
+        color: item.rarity === 'common' ? '#f1f5f9' : '#fbf6eb',
+        stroke: '#07050b',
+        strokeThickness: 2.5,
+      })
+      .setOrigin(0.5, 0.5);
+
+    const padX = 11;
+    const width = Math.max(rarityTag.width, nameText.width) + padX * 2;
+    const height = 30;
+
+    const bg = this.add.graphics();
+    bg.fillStyle(0x0d0a15, 0.92);
+    bg.fillRoundedRect(-width / 2, -height / 2 - 2, width, height, 4);
+    bg.lineStyle(1.4, colorInt, 0.88);
+    bg.strokeRoundedRect(-width / 2, -height / 2 - 2, width, height, 4);
+
+    // Tiny downward pointer diamond
+    bg.fillStyle(colorInt, 0.9);
+    bg.fillTriangle(-4, height / 2 - 2, 4, height / 2 - 2, 0, height / 2 + 3);
+
+    const container = this.add
+      .container(x, y - 34, [bg, rarityTag, nameText])
+      .setDepth(54)
+      .setAlpha(0);
+
+    return container;
+  }
+
+  private spawnExpandingRing(x: number, y: number, colorInt: number, startR: number, endScale: number, durationMs: number, lineWidth = 2) {
+    const ring = this.add.arc(x, y, startR, 0, 360, false, colorInt, 0).setDepth(52);
+    ring.setStrokeStyle(lineWidth, colorInt, 0.88);
+    this.tweens.add({
+      targets: ring,
+      scaleX: endScale,
+      scaleY: endScale,
+      alpha: 0,
+      duration: durationMs,
+      ease: 'Cubic.easeOut',
+      onComplete: () => ring.destroy(),
+    });
+  }
+
   private spawnPickup(
     kind: PickupEntity['kind'],
     x: number,
     y: number,
     value: number,
-    gearItem?: EquipmentItem
+    gearItem?: EquipmentItem,
+    dropSource: 'enemy' | 'other' = 'other'
   ) {
     const tex =
       kind === 'xp'
@@ -4603,39 +4702,187 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
             : kind === 'potion'
               ? 'pick_potion'
               : 'pick_gear';
+    const clampedX = Phaser.Math.Clamp(x, 68, Math.max(68, this.roomWidth - 68));
+    const clampedY = Phaser.Math.Clamp(y, 68, Math.max(68, this.roomHeight - 68));
+
     const sp = this.add
-      .sprite(x, y, tex)
-      .setScale(kind === 'gear' ? 0.72 : 0.66)
+      .sprite(clampedX, clampedY, tex)
+      .setScale(kind === 'gear' ? 0.78 : 0.66)
       .setDepth(48);
-    if (kind === 'gear' && gearItem) {
-      sp.setTint(Phaser.Display.Color.HexStringToColor(RARITY_META[gearItem.rarity].color).color);
-    }
-    this.pickups.push({
+
+    const entity: PickupEntity = {
       sprite: sp,
       kind,
       value,
       gearItem,
-      x,
-      y,
-      life: 45,
-    });
+      x: clampedX,
+      y: clampedY,
+      life: kind === 'gear' ? 65 : 45,
+      spawnAge: 0,
+      labelAlpha: 0,
+    };
+
+    if (kind === 'gear' && gearItem) {
+      const meta = RARITY_META[gearItem.rarity];
+      const colorInt = Phaser.Display.Color.HexStringToColor(meta.color).color;
+      const profile = getLootVisualProfile(gearItem.rarity);
+      const glowProfile = getLootGlowProfile(gearItem.rarity);
+
+      sp.setTint(colorInt);
+
+      // Soft rarity-colored radial glow beneath the item
+      if (this.textures.exists('loot_aura_soft')) {
+        entity.auraSprite = this.add
+          .sprite(clampedX, clampedY + 2, 'loot_aura_soft')
+          .setTint(colorInt)
+          .setScale(profile.auraScale)
+          .setAlpha(glowProfile.auraAlphaMin)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(45);
+      }
+
+      // Crisp ground halo ring matching rarity
+      entity.ringGfx = this.add
+        .arc(clampedX, clampedY + 3, profile.ringRadius, 0, 360, false, colorInt, 0.08)
+        .setDepth(46);
+      entity.ringGfx.setStrokeStyle(gearItem.rarity === 'mythic' ? 2.2 : 1.5, colorInt, profile.ringAlpha);
+
+      // Prominent visual cues for Legendary & Mythic drops
+      if (profile.hasPillarBeam && this.textures.exists('loot_pillar_beam')) {
+        entity.beamSprite = this.add
+          .sprite(clampedX, clampedY + 6, 'loot_pillar_beam')
+          .setOrigin(0.5, 1)
+          .setTint(colorInt)
+          .setScale(profile.pillarScaleX, profile.pillarScaleY)
+          .setAlpha(profile.pillarAlpha)
+          .setBlendMode(Phaser.BlendModes.ADD)
+          .setDepth(47);
+      }
+
+      if (profile.hasOuterRuneRing) {
+        entity.outerRuneRing = this.add
+          .arc(clampedX, clampedY + 3, profile.ringRadius + 9, 0, 360, false, colorInt, 0)
+          .setDepth(45);
+        entity.outerRuneRing.setStrokeStyle(1.4, colorInt, 0.55);
+
+        // Celebratory drop impact shockwave for Legendary & Mythic drops
+        this.spawnExpandingRing(
+          clampedX,
+          clampedY,
+          colorInt,
+          12,
+          gearItem.rarity === 'mythic' ? 3.8 : 3.0,
+          gearItem.rarity === 'mythic' ? 520 : 420,
+          gearItem.rarity === 'mythic' ? 2.6 : 2.0
+        );
+      }
+
+      // Register drop with the dedicated pooled pulsing particle glow system
+      entity.glowEmitterId = this.lootGlowSystem?.registerDrop(clampedX, clampedY, gearItem.rarity);
+
+      if (profile.dropSoundTier !== 'none') {
+        audioEngine.playLootDrop(gearItem.rarity);
+      }
+
+      // World-space proximity label (Name + Rarity)
+      entity.labelContainer = this.createGearGroundLabel(clampedX, clampedY, gearItem);
+
+      // Notify UI discovery layer (for first-time drop hint without pausing combat)
+      phaserBridge.emitGearDropped(gearItem, dropSource);
+    }
+
+    this.pickups.push(entity);
   }
 
   private updatePickups(dt: number) {
-    const magnetRange = 175;
+    const defaultMagnetRange = 175;
+    const gearPullRange = 54;
+    const gearSettleGraceSec = 0.42;
+
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       const pk = this.pickups[i];
       pk.life -= dt;
       if (pk.life <= 0) {
-        pk.sprite.destroy();
+        this.destroyPickupVisuals(pk);
         this.pickups.splice(i, 1);
         continue;
       }
 
       const d = Phaser.Math.Distance.Between(pk.x, pk.y, this.player.x, this.player.y);
-      if (d < magnetRange) {
+
+      if (pk.kind === 'gear' && pk.gearItem) {
+        const age = (pk.spawnAge ?? 0) + dt;
+        pk.spawnAge = age;
+        const profile = getLootVisualProfile(pk.gearItem.rarity);
+        const glowProfile = getLootGlowProfile(pk.gearItem.rarity);
+
+        // Gentle pull only once the item settles and the player walks right up to it
+        if (age >= gearSettleGraceSec && d < gearPullRange) {
+          const ang = Phaser.Math.Angle.Between(pk.x, pk.y, this.player.x, this.player.y);
+          const speed = 270 + (gearPullRange - d) * 3.0;
+          pk.x += Math.cos(ang) * speed * dt;
+          pk.y += Math.sin(ang) * speed * dt;
+        }
+
+        // Sync pooled loot particle emitter & compute harmonic pulsing state
+        const pulseState =
+          (pk.glowEmitterId !== undefined
+            ? this.lootGlowSystem?.syncDropPosition(pk.glowEmitterId, pk.x, pk.y, age)
+            : null) ?? computeLootPulseState(age, glowProfile);
+
+        // Initial land-hop parabola followed by gentle floating bob
+        const hopOffset = age < 0.3 ? Math.sin((age / 0.3) * Math.PI) * 14 : 0;
+        const bobOffset = age >= 0.3 ? Math.sin(age * glowProfile.pulseFrequency) * 2.8 : 0;
+        const visualY = pk.y - hopOffset - bobOffset;
+
+        pk.sprite.setPosition(pk.x, visualY);
+        pk.auraSprite?.setPosition(pk.x, pk.y + 2);
+        pk.auraSprite?.setAlpha(pulseState.auraAlpha);
+        pk.auraSprite?.setScale(profile.auraScale * pulseState.auraScaleMultiplier);
+
+        pk.ringGfx?.setPosition(pk.x, pk.y + 3);
+        pk.ringGfx?.setScale(pulseState.ringScale);
+
+        if (pk.outerRuneRing) {
+          const outerPulse = pulseState.shimmer;
+          pk.outerRuneRing.setPosition(pk.x, pk.y + 3);
+          pk.outerRuneRing.setScale(0.92 + outerPulse * 0.22);
+          pk.outerRuneRing.setAlpha(0.28 + outerPulse * 0.5);
+        }
+
+        if (pk.beamSprite) {
+          const beamShimmer = pulseState.glowIntensity;
+          pk.beamSprite.setPosition(pk.x, pk.y + 6);
+          pk.beamSprite.setAlpha(profile.pillarAlpha * (0.74 + beamShimmer * 0.34));
+          pk.beamSprite.setScale(
+            profile.pillarScaleX * (0.9 + beamShimmer * 0.18),
+            profile.pillarScaleY * (0.95 + beamShimmer * 0.1)
+          );
+        }
+
+        // Smooth proximity fade for the item Name + Rarity ground label
+        if (pk.labelContainer) {
+          const near = d <= profile.labelRange;
+          const targetAlpha = near ? 1 : 0;
+          const currentAlpha = pk.labelAlpha ?? 0;
+          const nextAlpha = Phaser.Math.Linear(currentAlpha, targetAlpha, Math.min(1, dt * 11));
+          pk.labelAlpha = nextAlpha < 0.02 && !near ? 0 : nextAlpha;
+          pk.labelContainer.setPosition(pk.x, visualY - 30);
+          pk.labelContainer.setAlpha(pk.labelAlpha);
+          pk.labelContainer.setVisible(pk.labelAlpha > 0.02);
+        }
+
+        if (age >= gearSettleGraceSec && d < 28) {
+          this.collectPickup(pk);
+          this.destroyPickupVisuals(pk);
+          this.pickups.splice(i, 1);
+        }
+        continue;
+      }
+
+      if (d < defaultMagnetRange) {
         const ang = Phaser.Math.Angle.Between(pk.x, pk.y, this.player.x, this.player.y);
-        const speed = 340 + (magnetRange - d) * 2.4;
+        const speed = 340 + (defaultMagnetRange - d) * 2.4;
         pk.x += Math.cos(ang) * speed * dt;
         pk.y += Math.sin(ang) * speed * dt;
         pk.sprite.setPosition(pk.x, pk.y);
@@ -4643,8 +4890,28 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
 
       if (d < 26) {
         this.collectPickup(pk);
-        pk.sprite.destroy();
+        this.destroyPickupVisuals(pk);
         this.pickups.splice(i, 1);
+      }
+    }
+
+    // Prevent simultaneously visible nearby gear ground labels from overlapping
+    const visibleLabels: Phaser.GameObjects.Container[] = [];
+    for (const pk of this.pickups) {
+      if (pk.kind === 'gear' && pk.labelContainer && pk.labelContainer.visible) {
+        visibleLabels.push(pk.labelContainer);
+      }
+    }
+    if (visibleLabels.length > 1) {
+      visibleLabels.sort((a, b) => b.y - a.y);
+      for (let i = 1; i < visibleLabels.length; i++) {
+        const cur = visibleLabels[i];
+        for (let j = 0; j < i; j++) {
+          const placed = visibleLabels[j];
+          if (Math.abs(cur.x - placed.x) < 142 && Math.abs(cur.y - placed.y) < 35) {
+            cur.y = placed.y - 36;
+          }
+        }
       }
     }
   }
@@ -4677,14 +4944,37 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       }
       case 'gear': {
         if (pk.gearItem) {
-          audioEngine.playPickup('gear');
+          const item = pk.gearItem;
+          const meta = RARITY_META[item.rarity];
+          const colorInt = Phaser.Display.Color.HexStringToColor(meta.color).color;
+
+          audioEngine.playPickup('gear', item.rarity);
+          this.lootGlowSystem?.emitCollectBurst(pk.glowEmitterId, this.player.x, this.player.y, item.rarity);
+          pk.glowEmitterId = undefined;
+          this.spawnExpandingRing(
+            this.player.x,
+            this.player.y,
+            colorInt,
+            14,
+            item.rarity === 'mythic' ? 3.2 : item.rarity === 'legendary' ? 2.6 : 2.0,
+            320,
+            item.rarity === 'mythic' || item.rarity === 'legendary' ? 2.4 : 1.7
+          );
+          this.spawnDamageText(this.player.x, this.player.y - 32, `+${item.name}`, meta.color, false);
+
+          const hasEquippedAny = this.playerEquippedInRun;
           if (this.inventory.length < 32) {
-            this.inventory.push(pk.gearItem);
-            this.pushNotice(`Item obtido: ${pk.gearItem.name} (${RARITY_META[pk.gearItem.rarity].label})`, 'gold');
+            this.inventory.push(item);
+            phaserBridge.emitGearCollected(item, false, hasEquippedAny);
+            if (item.rarity === 'mythic') {
+              phaserBridge.emitMythicPicked();
+            }
           } else {
-            this.gold += pk.gearItem.sellValue;
-            this.pushNotice(`Inventário cheio: vendido por ${pk.gearItem.sellValue} Ouro`, 'gold');
+            this.gold += item.sellValue;
+            this.pushNotice(`Inventário cheio: vendido por ${item.sellValue} Ouro`, 'gold');
+            phaserBridge.emitGearCollected(item, true, hasEquippedAny);
           }
+          this.emitHudSnapshot(true);
         }
         break;
       }
@@ -4803,6 +5093,21 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     const target = Math.max(1, Math.min(250, Math.floor(floor)));
     this.loadFloor(target);
     this.emitHudSnapshot(true);
+  }
+
+  public debugSpawnLoot(rarity: Rarity, offsetX = 96, offsetY = 0) {
+    if (!this.isActiveRun || this.isEndingRun || !this.player) return;
+    const generated = generateEquipmentItem({
+      floor: Math.max(1, this.floor),
+      luck: this.computedStats.luck,
+      minRarity: rarity,
+    });
+    const exactItem: EquipmentItem = { ...generated, rarity };
+    this.spawnPickup('gear', this.player.x + offsetX, this.player.y + offsetY, 1, exactItem, 'enemy');
+  }
+
+  public getLootGlowStats(): LootGlowDebugStats | null {
+    return this.lootGlowSystem ? this.lootGlowSystem.getStats() : null;
   }
 
   private updateTimedChallengeAndPortal(dt: number) {
@@ -5050,8 +5355,8 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
           this.inventory.push(item);
           ref.used = true;
           ref.sprite.setAlpha(0.35);
-          audioEngine.playPickup('gear');
-          this.pushNotice(`Adquirido: ${item.name}`, 'gold');
+          audioEngine.playPickup('gear', item.rarity);
+          phaserBridge.emitGearCollected(item, false, this.playerEquippedInRun);
         }
       } else if (choiceId === 'merch_heal') {
         const cost = Math.round(35 + this.floor * 8);
@@ -5121,7 +5426,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.inventory.splice(idx, 1);
     if (prev) this.inventory.push(prev);
     this.equipped[item.slot] = item;
+    this.playerEquippedInRun = true;
     audioEngine.playUiClick();
+    phaserBridge.emitGearEquipped(item);
     this.recomputeStats(false);
     this.emitHudSnapshot(true);
   }

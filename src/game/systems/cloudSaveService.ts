@@ -88,6 +88,8 @@ export function translateAuthError(error: unknown): string {
       return 'O login com Google foi cancelado antes da conclusão.';
     case 'auth/popup-blocked':
       return 'O navegador bloqueou a janela do Google. Permita pop-ups para este site e tente novamente.';
+    case 'auth/unauthorized-domain':
+      return 'Este domínio ainda não está autorizado no Firebase Authentication. Adicione o endereço atual em Authentication → Configurações → Domínios autorizados no Console do Firebase.';
     case 'auth/account-exists-with-different-credential':
       return 'Já existe uma conta cadastrada com este e-mail usando outro método de login.';
     case 'auth/network-request-failed':
@@ -127,41 +129,186 @@ export function persistCachedAccountSave(uid: string, save: SaveData): void {
   }
 }
 
-function buildSaveDocPayload(uid: string, saveInput: SaveData) {
+function clampInt(val: unknown, min: number, max: number, fallback = min): number {
+  const n = typeof val === 'number' && Number.isFinite(val) ? Math.floor(val) : fallback;
+  const clamped = Math.min(max, Math.max(min, n));
+  return clamped === 0 ? 0 : clamped;
+}
+
+function ceilInt(val: unknown, min: number, max: number, fallback = min): number {
+  const n = typeof val === 'number' && Number.isFinite(val) ? Math.ceil(val) : fallback;
+  const clamped = Math.min(max, Math.max(min, n));
+  return clamped === 0 ? 0 : clamped;
+}
+
+function clampUnitFloat(val: unknown, fallback: number): number {
+  const n = typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+  const clamped = Math.min(1, Math.max(0, n));
+  return clamped === 0 ? 0 : clamped;
+}
+
+function sanitizeStringArray(arr: unknown, maxLen: number): string[] {
+  if (!Array.isArray(arr)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of arr) {
+    if (typeof item === 'string' && item.length > 0) {
+      const safe = item.slice(0, 64);
+      if (!seen.has(safe)) {
+        seen.add(safe);
+        out.push(safe);
+      }
+    }
+    if (out.length >= maxLen) break;
+  }
+  return out;
+}
+
+function preserveRawStringList(raw: unknown, additions: string[], maxLen: number): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' && item.length <= 64 && !seen.has(item)) {
+        seen.add(item);
+        out.push(item);
+      }
+      if (out.length >= maxLen) return out;
+    }
+  }
+  for (const item of additions) {
+    if (typeof item === 'string' && item.length > 0) {
+      const safe = item.slice(0, 64);
+      if (!seen.has(safe)) {
+        seen.add(safe);
+        out.push(safe);
+      }
+    }
+    if (out.length >= maxLen) break;
+  }
+  return out;
+}
+
+function sanitizeIntArray(arr: unknown, min: number, max: number, maxLen: number): number[] {
+  if (!Array.isArray(arr)) return [];
+  const out = new Set<number>();
+  for (const item of arr) {
+    if (typeof item === 'number' && Number.isFinite(item)) {
+      out.add(clampInt(item, min, max, min));
+    }
+    if (out.size >= maxLen) break;
+  }
+  return Array.from(out).sort((a, b) => a - b);
+}
+
+function sanitizeBestiaryMap(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 64) break;
+    if (k && k.length <= 64 && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+      out[k] = clampInt(v, 0, 100000000, 0);
+      count++;
+    }
+  }
+  return out;
+}
+
+function sanitizeSkillCastModes(raw: unknown): Record<string, 'normal' | 'quick' | 'quick_indicator'> {
+  const out: Record<string, 'normal' | 'quick' | 'quick_indicator'> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  let count = 0;
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= 40) break;
+    if (v === 'normal' || v === 'quick' || v === 'quick_indicator') {
+      out[k] = v;
+      count++;
+    }
+  }
+  return out;
+}
+
+const VALID_RECORD_CLASSES = new Set<ClassId>([
+  'warrior',
+  'assassin',
+  'mage',
+  'necromancer',
+  'archer',
+  'slatt',
+  'farid',
+  'baldasso',
+]);
+
+function sanitizeRunRecords(records: unknown): RunRecord[] {
+  if (!Array.isArray(records)) return [];
+  const out: RunRecord[] = [];
+  for (const r of records) {
+    if (out.length >= 20) break;
+    if (!r || typeof r !== 'object') continue;
+    const rec = r as Partial<RunRecord>;
+    const cls: ClassId = rec.classId && VALID_RECORD_CLASSES.has(rec.classId) ? rec.classId : 'warrior';
+    out.push({
+      id: typeof rec.id === 'string' && rec.id.length > 0 ? rec.id.slice(0, 64) : `run_${out.length}`,
+      date: typeof rec.date === 'string' && rec.date.length > 0 ? rec.date.slice(0, 64) : new Date().toISOString(),
+      classId: cls,
+      floor: clampInt(rec.floor, 1, 9999, 1),
+      level: clampInt(rec.level, 1, 9999, 1),
+      kills: clampInt(rec.kills, 0, 1000000, 0),
+      bossesKilled: clampInt(rec.bossesKilled, 0, 10000, 0),
+      durationSec: clampInt(rec.durationSec, 0, 86400, 0),
+      crystalsEarned: clampInt(rec.crystalsEarned, 0, 1000000, 0),
+      ascensionLevel: clampInt(rec.ascensionLevel, 0, 1000, 0),
+    });
+  }
+  return out;
+}
+
+function buildSaveDocPayload(
+  uid: string,
+  saveInput: SaveData,
+  preservedRawLists?: { redeemedCodes?: unknown; unlockedSecretClasses?: unknown }
+) {
   const s = validateAndMigrateSave(saveInput);
+  const redeemedCodes = preserveRawStringList(preservedRawLists?.redeemedCodes, s.redeemedCodes, 64);
+  const unlockedSecretClasses = preserveRawStringList(
+    preservedRawLists?.unlockedSecretClasses,
+    s.unlockedSecretClasses,
+    16
+  );
   return {
     uid,
-    saveVersion: Math.max(1, Math.floor(s.saveVersion)),
+    saveVersion: clampInt(s.saveVersion, 1, 10000000, 1),
     schemaVersion: 1,
-    crystals: Math.min(10000000, Math.max(0, Math.floor(s.crystals))),
-    totalCrystalsEarned: Math.min(50000000, Math.max(0, Math.floor(s.totalCrystalsEarned))),
-    ascensionLevel: Math.min(1000, Math.max(0, Math.floor(s.ascensionLevel))),
+    crystals: clampInt(s.crystals, 0, 10000000, 0),
+    totalCrystalsEarned: clampInt(s.totalCrystalsEarned, 0, 50000000, 0),
+    ascensionLevel: clampInt(s.ascensionLevel, 0, 1000, 0),
     selectedClass: s.selectedClass,
     permanentUpgrades: {
-      startingDamage: Math.min(25, Math.max(0, Math.floor(s.permanentUpgrades.startingDamage))),
-      startingHp: Math.min(25, Math.max(0, Math.floor(s.permanentUpgrades.startingHp))),
-      luck: Math.min(20, Math.max(0, Math.floor(s.permanentUpgrades.luck))),
-      xpGain: Math.min(20, Math.max(0, Math.floor(s.permanentUpgrades.xpGain))),
-      goldGain: Math.min(20, Math.max(0, Math.floor(s.permanentUpgrades.goldGain))),
-      resistance: Math.min(20, Math.max(0, Math.floor(s.permanentUpgrades.resistance))),
-      rareLootChance: Math.min(15, Math.max(0, Math.floor(s.permanentUpgrades.rareLootChance))),
+      startingDamage: clampInt(s.permanentUpgrades.startingDamage, 0, 25, 0),
+      startingHp: clampInt(s.permanentUpgrades.startingHp, 0, 25, 0),
+      luck: clampInt(s.permanentUpgrades.luck, 0, 20, 0),
+      xpGain: clampInt(s.permanentUpgrades.xpGain, 0, 20, 0),
+      goldGain: clampInt(s.permanentUpgrades.goldGain, 0, 20, 0),
+      resistance: clampInt(s.permanentUpgrades.resistance, 0, 20, 0),
+      rareLootChance: clampInt(s.permanentUpgrades.rareLootChance, 0, 15, 0),
     },
-    bestFloor: Math.min(9999, Math.max(0, Math.floor(s.bestFloor))),
-    bestLevel: Math.min(9999, Math.max(1, Math.floor(s.bestLevel))),
-    totalKills: Math.min(100000000, Math.max(0, Math.floor(s.totalKills))),
-    totalBossKills: Math.min(10000000, Math.max(0, Math.floor(s.totalBossKills))),
-    totalRuns: Math.min(1000000, Math.max(0, Math.floor(s.totalRuns))),
-    totalPlayTimeSec: Math.min(1000000000, Math.max(0, Math.floor(s.totalPlayTimeSec))),
-    bestiaryKills: s.bestiaryKills,
-    discoveredSynergies: s.discoveredSynergies.slice(0, 16),
-    unlockedAchievements: s.unlockedAchievements.slice(0, 64),
-    claimedAchievements: s.claimedAchievements.slice(0, 64),
-    redeemedCodes: s.redeemedCodes.slice(0, 64),
-    unlockedSecretClasses: s.unlockedSecretClasses.slice(0, 16),
-    records: s.records.slice(0, 20),
+    bestFloor: clampInt(s.bestFloor, 0, 9999, 0),
+    bestLevel: clampInt(s.bestLevel, 1, 9999, 1),
+    totalKills: clampInt(s.totalKills, 0, 100000000, 0),
+    totalBossKills: clampInt(s.totalBossKills, 0, 10000000, 0),
+    totalRuns: clampInt(s.totalRuns, 0, 1000000, 0),
+    totalPlayTimeSec: clampInt(s.totalPlayTimeSec, 0, 1000000000, 0),
+    bestiaryKills: sanitizeBestiaryMap(s.bestiaryKills),
+    discoveredSynergies: sanitizeStringArray(s.discoveredSynergies, 16),
+    unlockedAchievements: sanitizeStringArray(s.unlockedAchievements, 64),
+    claimedAchievements: sanitizeStringArray(s.claimedAchievements, 64),
+    redeemedCodes,
+    unlockedSecretClasses,
+    records: sanitizeRunRecords(s.records),
     settings: {
-      masterVolume: Math.min(1, Math.max(0, Number(s.settings.masterVolume))),
-      sfxVolume: Math.min(1, Math.max(0, Number(s.settings.sfxVolume))),
+      masterVolume: clampUnitFloat(s.settings.masterVolume, 0.7),
+      sfxVolume: clampUnitFloat(s.settings.sfxVolume, 0.85),
       muted: Boolean(s.settings.muted),
       graphicsQuality: s.settings.graphicsQuality,
       screenShake: Boolean(s.settings.screenShake),
@@ -171,19 +318,19 @@ function buildSaveDocPayload(uid: string, saveInput: SaveData) {
       showAttackRange: Boolean(s.settings.showAttackRange),
       defaultCastMode: s.settings.defaultCastMode,
       dashCastMode: s.settings.dashCastMode,
-      skillCastModes: s.settings.skillCastModes ?? {},
+      skillCastModes: sanitizeSkillCastModes(s.settings.skillCastModes),
       skipRepeatedTransitions: Boolean(s.settings.skipRepeatedTransitions),
     },
     narrative: {
       introSeen: Boolean(s.narrative.introSeen),
-      discoveredChapters: s.narrative.discoveredChapters.slice(0, 10),
-      reachedBiomes: s.narrative.reachedBiomes.slice(0, 10),
-      collectedFragments: s.narrative.collectedFragments.slice(0, 32),
-      discoveredBosses: s.narrative.discoveredBosses.slice(0, 16),
-      defeatedBosses: s.narrative.defeatedBosses.slice(0, 16),
-      unlockedCinematics: s.narrative.unlockedCinematics.slice(0, 8),
-      unlockedRevelations: s.narrative.unlockedRevelations.slice(0, 10),
-      triggeredWhispers: s.narrative.triggeredWhispers.slice(0, 16),
+      discoveredChapters: sanitizeIntArray(s.narrative.discoveredChapters, 0, 100, 10),
+      reachedBiomes: sanitizeIntArray(s.narrative.reachedBiomes, 0, 100, 10),
+      collectedFragments: sanitizeStringArray(s.narrative.collectedFragments, 32),
+      discoveredBosses: sanitizeStringArray(s.narrative.discoveredBosses, 16),
+      defeatedBosses: sanitizeStringArray(s.narrative.defeatedBosses, 16),
+      unlockedCinematics: sanitizeStringArray(s.narrative.unlockedCinematics, 8),
+      unlockedRevelations: sanitizeIntArray(s.narrative.unlockedRevelations, 0, 100, 10),
+      triggeredWhispers: sanitizeStringArray(s.narrative.triggeredWhispers, 16),
       infiniteAscensionUnlocked: Boolean(s.narrative.infiniteAscensionUnlocked),
     },
     updatedAt: serverTimestamp(),
@@ -592,20 +739,29 @@ export async function syncCloudSave(
     const saveRef = doc(db, 'players', uid, 'private', 'save');
     const profileRef = doc(db, 'players', uid);
 
-    try {
-      let committedSave = sanitized;
+    type SaveDocPayload = ReturnType<typeof buildSaveDocPayload>;
+    let committedSave = sanitized;
+    let committedPayload: SaveDocPayload | null = null;
 
-      await runTransaction(db, async (tx) => {
-        const [saveSnap, profileSnap] = await Promise.all([tx.get(saveRef), tx.get(profileRef)]);
-        if (!saveSnap.exists() || !profileSnap.exists()) {
-          return;
+    // 1. Update private cloud save in its own isolated transaction so profile contention or stat mismatches never fail save sync
+    let lastAttemptDiag: Record<string, unknown> | null = null;
+    try {
+      const txResult = await runTransaction(db, async (tx): Promise<{ save: SaveData; payload: SaveDocPayload } | null> => {
+        const saveSnap = await tx.get(saveRef);
+        if (!saveSnap.exists()) {
+          return null;
         }
 
-        const remoteSave = validateAndMigrateSave(saveSnap.data());
-        const remoteProfile = profileSnap.data();
+        const rawRemote = saveSnap.data() as Record<string, unknown>;
+        const remoteSave = validateAndMigrateSave(rawRemote);
+
+        const rawRemoteVersion = ceilInt(rawRemote.saveVersion, 1, 10000000, remoteSave.saveVersion);
+        const nextVersion = Math.min(
+          10000000,
+          Math.max(rawRemoteVersion, remoteSave.saveVersion, sanitized.saveVersion) + 1
+        );
 
         if (options?.isReset) {
-          const nextVersion = Math.max(remoteSave.saveVersion, sanitized.saveVersion) + 1;
           const resetSave: SaveData = {
             ...sanitized,
             saveVersion: nextVersion,
@@ -613,64 +769,79 @@ export async function syncCloudSave(
             unlockedSecretClasses: [...remoteSave.unlockedSecretClasses],
             narrative: mergeNarrativeProgress(remoteSave.narrative, sanitized.narrative),
           };
-          const payload = buildSaveDocPayload(uid, resetSave);
-
-          tx.update(saveRef, {
-            saveVersion: payload.saveVersion,
-            crystals: payload.crystals,
-            totalCrystalsEarned: payload.totalCrystalsEarned,
-            ascensionLevel: payload.ascensionLevel,
-            selectedClass: payload.selectedClass,
-            permanentUpgrades: payload.permanentUpgrades,
-            bestFloor: payload.bestFloor,
-            bestLevel: payload.bestLevel,
-            totalKills: payload.totalKills,
-            totalBossKills: payload.totalBossKills,
-            totalRuns: payload.totalRuns,
-            totalPlayTimeSec: payload.totalPlayTimeSec,
-            bestiaryKills: payload.bestiaryKills,
-            discoveredSynergies: payload.discoveredSynergies,
-            unlockedAchievements: payload.unlockedAchievements,
-            claimedAchievements: payload.claimedAchievements,
-            records: payload.records,
-            updatedAt: serverTimestamp(),
+          const payload = buildSaveDocPayload(uid, resetSave, {
+            redeemedCodes: rawRemote.redeemedCodes,
+            unlockedSecretClasses: rawRemote.unlockedSecretClasses,
           });
 
-          tx.update(profileRef, {
-            bestFloor: 0,
-            bestLevel: 1,
-            totalKills: 0,
-            totalBossKills: 0,
-            totalRuns: 0,
-            totalPlayTimeSec: 0,
-            ascensionLevel: 0,
-            achievementsCount: 0,
-            updatedAt: serverTimestamp(),
-          });
+          lastAttemptDiag = {
+            isReset: true,
+            existingKeys: Object.keys(rawRemote).sort(),
+            incomingKeys: Object.keys(payload).sort(),
+            existingVersion: rawRemote.saveVersion ?? null,
+            incomingVersion: payload.saveVersion,
+          };
 
-          committedSave = resetSave;
-          return;
+          tx.set(saveRef, payload);
+
+          return { save: resetSave, payload };
         }
 
-        // Preserve every existing remote secret code / secret class and enforce monotonic career counters
-        const mergedRedeemed = Array.from(
-          new Set([...remoteSave.redeemedCodes, ...sanitized.redeemedCodes])
-        ).slice(0, 64);
-        const mergedSecretClasses = Array.from(
-          new Set([...remoteSave.unlockedSecretClasses, ...sanitized.unlockedSecretClasses])
-        ).slice(0, 16);
+        // Preserve every raw existing remote secret code / secret class verbatim and enforce monotonic career counters
+        const mergedRedeemed = preserveRawStringList(
+          rawRemote.redeemedCodes,
+          [...remoteSave.redeemedCodes, ...sanitized.redeemedCodes],
+          64
+        );
+        const mergedSecretClasses = preserveRawStringList(
+          rawRemote.unlockedSecretClasses,
+          [...remoteSave.unlockedSecretClasses, ...sanitized.unlockedSecretClasses],
+          16
+        );
 
         const reconciledSave = validateAndMigrateSave({
           ...sanitized,
-          saveVersion: Math.max(remoteSave.saveVersion, sanitized.saveVersion) + 1,
-          totalCrystalsEarned: Math.max(remoteSave.totalCrystalsEarned, sanitized.totalCrystalsEarned),
-          ascensionLevel: Math.max(remoteSave.ascensionLevel, sanitized.ascensionLevel),
-          bestFloor: Math.max(remoteSave.bestFloor, sanitized.bestFloor),
-          bestLevel: Math.max(remoteSave.bestLevel, sanitized.bestLevel),
-          totalKills: Math.max(remoteSave.totalKills, sanitized.totalKills),
-          totalBossKills: Math.max(remoteSave.totalBossKills, sanitized.totalBossKills),
-          totalRuns: Math.max(remoteSave.totalRuns, sanitized.totalRuns),
-          totalPlayTimeSec: Math.max(remoteSave.totalPlayTimeSec, sanitized.totalPlayTimeSec),
+          saveVersion: nextVersion,
+          totalCrystalsEarned: Math.max(
+            ceilInt(rawRemote.totalCrystalsEarned, 0, 50000000, 0),
+            remoteSave.totalCrystalsEarned,
+            sanitized.totalCrystalsEarned
+          ),
+          ascensionLevel: Math.max(
+            ceilInt(rawRemote.ascensionLevel, 0, 1000, 0),
+            remoteSave.ascensionLevel,
+            sanitized.ascensionLevel
+          ),
+          bestFloor: Math.max(
+            ceilInt(rawRemote.bestFloor, 0, 9999, 0),
+            remoteSave.bestFloor,
+            sanitized.bestFloor
+          ),
+          bestLevel: Math.max(
+            ceilInt(rawRemote.bestLevel, 1, 9999, 1),
+            remoteSave.bestLevel,
+            sanitized.bestLevel
+          ),
+          totalKills: Math.max(
+            ceilInt(rawRemote.totalKills, 0, 100000000, 0),
+            remoteSave.totalKills,
+            sanitized.totalKills
+          ),
+          totalBossKills: Math.max(
+            ceilInt(rawRemote.totalBossKills, 0, 10000000, 0),
+            remoteSave.totalBossKills,
+            sanitized.totalBossKills
+          ),
+          totalRuns: Math.max(
+            ceilInt(rawRemote.totalRuns, 0, 1000000, 0),
+            remoteSave.totalRuns,
+            sanitized.totalRuns
+          ),
+          totalPlayTimeSec: Math.max(
+            ceilInt(rawRemote.totalPlayTimeSec, 0, 1000000000, 0),
+            remoteSave.totalPlayTimeSec,
+            sanitized.totalPlayTimeSec
+          ),
           discoveredSynergies: Array.from(
             new Set([...remoteSave.discoveredSynergies, ...sanitized.discoveredSynergies])
           ).slice(0, 16),
@@ -685,62 +856,103 @@ export async function syncCloudSave(
           narrative: mergeNarrativeProgress(remoteSave.narrative, sanitized.narrative),
         });
 
-        const payload = buildSaveDocPayload(uid, reconciledSave);
-
-        tx.update(saveRef, {
-          saveVersion: payload.saveVersion,
-          crystals: payload.crystals,
-          totalCrystalsEarned: payload.totalCrystalsEarned,
-          ascensionLevel: payload.ascensionLevel,
-          selectedClass: payload.selectedClass,
-          permanentUpgrades: payload.permanentUpgrades,
-          bestFloor: payload.bestFloor,
-          bestLevel: payload.bestLevel,
-          totalKills: payload.totalKills,
-          totalBossKills: payload.totalBossKills,
-          totalRuns: payload.totalRuns,
-          totalPlayTimeSec: payload.totalPlayTimeSec,
-          bestiaryKills: payload.bestiaryKills,
-          discoveredSynergies: payload.discoveredSynergies,
-          unlockedAchievements: payload.unlockedAchievements,
-          claimedAchievements: payload.claimedAchievements,
-          redeemedCodes: payload.redeemedCodes,
-          unlockedSecretClasses: payload.unlockedSecretClasses,
-          records: payload.records,
-          settings: payload.settings,
-          narrative: payload.narrative,
-          updatedAt: serverTimestamp(),
+        const payload = buildSaveDocPayload(uid, reconciledSave, {
+          redeemedCodes: rawRemote.redeemedCodes,
+          unlockedSecretClasses: rawRemote.unlockedSecretClasses,
         });
 
-        const nextProfileBestFloor = Math.max(Number(remoteProfile?.bestFloor ?? 0), payload.bestFloor);
-        const nextProfileBestLevel = Math.max(Number(remoteProfile?.bestLevel ?? 1), payload.bestLevel);
-        const nextProfileTotalKills = Math.max(Number(remoteProfile?.totalKills ?? 0), payload.totalKills);
-        const nextProfileTotalBossKills = Math.max(Number(remoteProfile?.totalBossKills ?? 0), payload.totalBossKills);
-        const nextProfileTotalRuns = Math.max(Number(remoteProfile?.totalRuns ?? 0), payload.totalRuns);
-        const nextProfilePlayTime = Math.max(Number(remoteProfile?.totalPlayTimeSec ?? 0), payload.totalPlayTimeSec);
-        const nextProfileAscension = Math.max(Number(remoteProfile?.ascensionLevel ?? 0), payload.ascensionLevel);
+        const extraRemoteKeys = Object.keys(rawRemote).filter(
+          (k) => !(k in payload) && k !== 'version'
+        );
+        const missingExistingRedeemed = Array.isArray(rawRemote.redeemedCodes)
+          ? rawRemote.redeemedCodes.filter(
+              (c) => typeof c !== 'string' || !payload.redeemedCodes.includes(c)
+            ).length
+          : 0;
+        const missingExistingSecrets = Array.isArray(rawRemote.unlockedSecretClasses)
+          ? rawRemote.unlockedSecretClasses.filter(
+              (c) => typeof c !== 'string' || !payload.unlockedSecretClasses.includes(c)
+            ).length
+          : 0;
 
-        tx.update(profileRef, {
-          bestFloor: nextProfileBestFloor,
-          bestLevel: nextProfileBestLevel,
-          totalKills: nextProfileTotalKills,
-          totalBossKills: nextProfileTotalBossKills,
-          totalRuns: nextProfileTotalRuns,
-          totalPlayTimeSec: nextProfilePlayTime,
-          ascensionLevel: nextProfileAscension,
-          achievementsCount: payload.unlockedAchievements.length,
-          favoriteClass: computeFavoriteClass(reconciledSave),
-          updatedAt: serverTimestamp(),
-        });
+        lastAttemptDiag = {
+          isReset: false,
+          existingKeyCount: Object.keys(rawRemote).length,
+          incomingKeyCount: Object.keys(payload).length,
+          extraRemoteKeys,
+          existingUidMatches: rawRemote.uid === uid,
+          existingVersion: rawRemote.saveVersion ?? null,
+          incomingVersion: payload.saveVersion,
+          missingExistingRedeemed,
+          missingExistingSecrets,
+          recordsCount: payload.records.length,
+          bestiaryCount: Object.keys(payload.bestiaryKills).length,
+          settingsKeyCount: Object.keys(payload.settings).length,
+          narrativeKeyCount: Object.keys(payload.narrative).length,
+        };
 
-        committedSave = reconciledSave;
+        // Write full validated schema document (evaluates allow update on existing doc)
+        tx.set(saveRef, payload);
+
+        return { save: reconciledSave, payload };
       });
-
-      persistCachedAccountSave(uid, committedSave);
-      return committedSave;
+      if (txResult) {
+        committedSave = txResult.save;
+        committedPayload = txResult.payload;
+      }
     } catch (error) {
-      handleFirestoreError(error, OperationType.UPDATE, `players/${uid}/private/save`);
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `players/${uid}/private/save`,
+        lastAttemptDiag ?? undefined
+      );
     }
+
+    // 2. Best-effort sync of denormalized career summary on public profile doc
+    if (committedPayload !== null) {
+      const payload: SaveDocPayload = committedPayload;
+      try {
+        await runTransaction(db, async (tx) => {
+          const profileSnap = await tx.get(profileRef);
+          if (!profileSnap.exists()) return;
+          const remoteProfile = profileSnap.data() as Record<string, unknown>;
+
+          if (options?.isReset) {
+            tx.update(profileRef, {
+              bestFloor: 0,
+              bestLevel: 1,
+              totalKills: 0,
+              totalBossKills: 0,
+              totalRuns: 0,
+              totalPlayTimeSec: 0,
+              ascensionLevel: 0,
+              achievementsCount: 0,
+              updatedAt: serverTimestamp(),
+            });
+            return;
+          }
+
+          tx.update(profileRef, {
+            bestFloor: Math.max(ceilInt(remoteProfile.bestFloor, 0, 9999, 0), payload.bestFloor),
+            bestLevel: Math.max(ceilInt(remoteProfile.bestLevel, 1, 9999, 1), payload.bestLevel),
+            totalKills: Math.max(ceilInt(remoteProfile.totalKills, 0, 100000000, 0), payload.totalKills),
+            totalBossKills: Math.max(ceilInt(remoteProfile.totalBossKills, 0, 10000000, 0), payload.totalBossKills),
+            totalRuns: Math.max(ceilInt(remoteProfile.totalRuns, 0, 1000000, 0), payload.totalRuns),
+            totalPlayTimeSec: Math.max(ceilInt(remoteProfile.totalPlayTimeSec, 0, 1000000000, 0), payload.totalPlayTimeSec),
+            ascensionLevel: Math.max(ceilInt(remoteProfile.ascensionLevel, 0, 1000, 0), payload.ascensionLevel),
+            achievementsCount: clampInt(payload.unlockedAchievements.length, 0, 100, 0),
+            favoriteClass: computeFavoriteClass(committedSave),
+            updatedAt: serverTimestamp(),
+          });
+        });
+      } catch {
+        // Non-fatal: private cloud save is already safely persisted; public career summary will catch up on next sync
+      }
+    }
+
+    persistCachedAccountSave(uid, committedSave);
+    return committedSave;
   });
 }
 

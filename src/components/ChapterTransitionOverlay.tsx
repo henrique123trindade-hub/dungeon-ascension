@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { CHAPTERS } from '../game/data/lore';
+import { RpgDivider } from './ui/RpgPrimitives';
 
 interface ChapterTransitionOverlayProps {
   chapterIndex: number;
@@ -25,53 +26,66 @@ export const ChapterTransitionOverlay: React.FC<ChapterTransitionOverlayProps> =
     <div
       role="status"
       aria-live="polite"
-      data-testid="chapter-transition-banner"
-      onClick={onDismiss}
-      className="fixed inset-x-0 top-14 sm:top-16 z-30 flex justify-center px-4 pointer-events-auto cursor-pointer"
+      className="fixed inset-x-0 top-14 sm:top-16 z-30 flex justify-center px-4 pointer-events-none"
     >
-      <div
-        className="max-w-xl w-full bg-[#09080f]/92 border-y border-x border-[#c6a664]/35 px-7 py-5 text-center shadow-[0_18px_48px_rgba(0,0,0,0.85)] backdrop-blur-sm"
-        style={{
-          borderTopColor: chapter.accentColor,
-          borderBottomColor: `${chapter.accentColor}55`,
+      <button
+        type="button"
+        tabIndex={-1}
+        data-hud-surface="true"
+        data-testid="chapter-transition-banner"
+        aria-label={`${chapter.region}, Andar ${floor}. Clique para fechar.`}
+        onPointerDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => e.stopPropagation()}
+        onTouchStart={(e) => e.stopPropagation()}
+        onClick={(e) => {
+          e.stopPropagation();
+          e.currentTarget.blur();
+          onDismiss();
         }}
+        className="pointer-events-auto cursor-pointer max-w-xl w-full rpg-panel-shadow animate-modal-enter text-center"
       >
-        <div className="flex items-center justify-center gap-3 text-[11px] uppercase tracking-[0.28em]">
-          <span style={{ color: chapter.accentColor }} className="font-semibold">
-            {chapter.roman}
-          </span>
-          <span className="text-[#6e647a]">·</span>
-          <span className="text-[#c5b9a5]">Andar {floor}</span>
-          {isFirstDiscovery && (
-            <>
-              <span className="text-[#6e647a]">·</span>
-              <span className="text-[#f3d185]">Nova Região Descoberta</span>
-            </>
-          )}
+        <div className="rpg-bezel-gold rpg-chamfer-md p-[2px]">
+          <div
+            className="rpg-stone-surface rpg-chamfer-md px-7 py-5 text-center border-t-2"
+            style={{ borderTopColor: chapter.accentColor }}
+          >
+            <div className="flex items-center justify-center gap-3 text-[11px] font-mono-num uppercase tracking-[0.26em]">
+              <span style={{ color: chapter.accentColor }} className="font-bold">
+                {chapter.roman}
+              </span>
+              <span className="text-[#c99a45]">◆</span>
+              <span className="text-[#d7ccb8]">Andar {floor}</span>
+              {isFirstDiscovery && (
+                <>
+                  <span className="text-[#c99a45]">◆</span>
+                  <span className="text-[#f7de9c] font-semibold">Nova Região Descoberta</span>
+                </>
+              )}
+            </div>
+
+            <h2 className="font-display font-bold text-2xl sm:text-3xl tracking-[0.12em] uppercase text-[#f7e7c1] mt-1.5">
+              {chapter.region}
+            </h2>
+
+            <p className="text-xs uppercase tracking-[0.2em] text-[#b8a991] mt-0.5">
+              {chapter.title}
+            </p>
+
+            <RpgDivider className="max-w-[220px] mx-auto my-3" />
+
+            <p className="text-xs sm:text-sm italic text-[#e5dccb] leading-relaxed">
+              “{chapter.transitionQuote}”
+            </p>
+
+            <p className="text-[11px] text-[#b4a99a] mt-2.5">
+              <span className="font-display uppercase tracking-[0.14em] text-[#f7de9c] font-bold">
+                {chapter.mechanicName}:
+              </span>{' '}
+              {chapter.mechanicDescription}
+            </p>
+          </div>
         </div>
-
-        <h2 className="font-display text-2xl sm:text-3xl tracking-[0.12em] uppercase text-[#f6eedb] mt-1.5">
-          {chapter.region}
-        </h2>
-
-        <p className="text-xs uppercase tracking-[0.2em] text-[#b4a790] mt-0.5">{chapter.title}</p>
-
-        <div
-          className="w-28 h-px mx-auto my-3"
-          style={{ background: `linear-gradient(90deg, transparent, ${chapter.accentColor}, transparent)` }}
-        />
-
-        <p className="text-xs sm:text-sm italic text-[#ddd3c2] leading-relaxed">
-          “{chapter.transitionQuote}”
-        </p>
-
-        <p className="text-[11px] text-[#a59bb3] mt-2.5">
-          <span className="uppercase tracking-[0.14em] text-[#e6c987] font-medium">
-            {chapter.mechanicName}:
-          </span>{' '}
-          {chapter.mechanicDescription}
-        </p>
-      </div>
+      </button>
     </div>
   );
 };

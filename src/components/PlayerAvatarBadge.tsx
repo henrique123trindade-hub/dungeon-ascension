@@ -30,20 +30,20 @@ export function PlayerAvatarBadge({
 
   if (avatarId === 'crest_emblem') {
     return (
-      <div
-        className={`${SIZE_CLASSES[size]} shrink-0 flex items-center justify-center bg-[#14101c] border border-[#d4a64a]/55 overflow-hidden ${className}`}
-      >
-        {!imgFailed ? (
-          <img
-            src="/assets/aistudio/Emblema_da_Masmorra_com_Espada_e_Cristal_8fabb493.png"
-            alt="Emblema da Masmorra"
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover"
-          />
-        ) : (
-          <ClassIcon classId="warrior" className={`${ICON_SIZES[size]} text-[#d4a64a]`} />
-        )}
+      <div className={`${SIZE_CLASSES[size]} shrink-0 rpg-bezel-gold rpg-chamfer-xs p-[1.5px] ${className}`}>
+        <div className="rpg-chamfer-xs w-full h-full flex items-center justify-center bg-[#120d1a] overflow-hidden">
+          {!imgFailed ? (
+            <img
+              src="/assets/aistudio/Emblema_da_Masmorra_com_Espada_e_Cristal_8fabb493.png"
+              alt="Emblema da Masmorra"
+              referrerPolicy="no-referrer"
+              onError={() => setImgFailed(true)}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <ClassIcon classId="warrior" className={ICON_SIZES[size]} />
+          )}
+        </div>
       </div>
     );
   }
@@ -52,13 +52,17 @@ export function PlayerAvatarBadge({
 
   return (
     <div
-      className={`${SIZE_CLASSES[size]} shrink-0 flex items-center justify-center bg-[#14111c] border ${className}`}
+      className={`${SIZE_CLASSES[size]} shrink-0 rpg-chamfer-xs p-[1.5px] ${className}`}
       style={{
-        borderColor: `${cls.accentColor}88`,
-        color: cls.accentColor,
+        background: `linear-gradient(180deg, #f5d78e, ${cls.accentColor})`,
       }}
     >
-      <ClassIcon classId={cls.id} className={ICON_SIZES[size]} />
+      <div
+        className="rpg-chamfer-xs w-full h-full flex items-center justify-center bg-[#120e1b]"
+        style={{ color: cls.accentColor }}
+      >
+        <ClassIcon classId={cls.id} className={ICON_SIZES[size]} />
+      </div>
     </div>
   );
 }

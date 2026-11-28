@@ -51,6 +51,21 @@ import {
   pickMemoryFragmentForEvent,
   shouldShowChapterTransition,
 } from './game/systems/narrativeManager';
+import {
+  addUnseenItemId,
+  evaluateGearDropHint,
+  evaluateGearPickupHint,
+  getLootToastDurationMs,
+  loadLootDiscoveryState,
+  markEquipmentEquipped,
+  pruneUnseenItemIds,
+  pushLootToast,
+  saveLootDiscoveryState,
+  shouldShowRareLootToast,
+  type LootDiscoveryState,
+  type LootHintNotification,
+  type LootToastNotification,
+} from './game/systems/lootDiscovery';
 import type { RedeemCodeResult } from './game/systems/secretCodeManager';
 import type {
   ActiveEventPayload,
@@ -101,6 +116,9 @@ export default function App() {
     isFirstDiscovery: boolean;
   } | null>(null);
   const [narrativeOverlay, setNarrativeOverlay] = useState<NarrativeOverlayPayload | null>(null);
+  const [unseenItemIds, setUnseenItemIds] = useState<string[]>([]);
+  const [activeLootHint, setActiveLootHint] = useState<LootHintNotification | null>(null);
+  const [lootToasts, setLootToasts] = useState<LootToastNotification[]>([]);
 
   const saveRef = useRef(save);
   saveRef.current = save;
@@ -108,6 +126,8 @@ export default function App() {
   gameStateRef.current = gameState;
   const activeModalRef = useRef(activeModal);
   activeModalRef.current = activeModal;
+  const characterTabRef = useRef(characterTab);
+  characterTabRef.current = characterTab;
   const activeCinematicRef = useRef(activeCinematic);
   activeCinematicRef.current = activeCinematic;
   const profileRef = useRef(profile);
@@ -123,6 +143,10 @@ export default function App() {
   const narrativeOverlayCounterRef = useRef(1);
   const narrativeOverlayTimerRef = useRef<number | null>(null);
   const delayedWhisperTimerRef = useRef<number | null>(null);
+  const lootDiscoveryRef = useRef<LootDiscoveryState>(loadLootDiscoveryState());
+  const lootNotificationCounterRef = useRef(1);
+  const lootHintTimerRef = useRef<number | null>(null);
+  const lootToastTimersRef = useRef<Map<number, number>>(new Map());
 
   // Track primary pointer & Digit1-3 state continuously so level-up modal knows if combat input was already held
   useEffect(() => {
@@ -474,7 +498,93 @@ export default function App() {
       if (delayedWhisperTimerRef.current !== null) {
         window.clearTimeout(delayedWhisperTimerRef.current);
       }
+      if (lootHintTimerRef.current !== null) {
+        window.clearTimeout(lootHintTimerRef.current);
+      }
+      for (const tId of lootToastTimersRef.current.values()) {
+        window.clearTimeout(tId);
+      }
+      lootToastTimersRef.current.clear();
     };
+  }, []);
+
+  const dismissNarrativeOverlay = useCallback(() => {
+    if (narrativeOverlayTimerRef.current !== null) {
+      window.clearTimeout(narrativeOverlayTimerRef.current);
+      narrativeOverlayTimerRef.current = null;
+    }
+    setNarrativeOverlay(null);
+  }, []);
+
+  const dismissLootHint = useCallback(() => {
+    if (lootHintTimerRef.current !== null) {
+      window.clearTimeout(lootHintTimerRef.current);
+      lootHintTimerRef.current = null;
+    }
+    setActiveLootHint(null);
+  }, []);
+
+  const dismissLootToast = useCallback((id: number) => {
+    const timer = lootToastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      lootToastTimersRef.current.delete(id);
+    }
+    setLootToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const clearLootNotifications = useCallback(() => {
+    if (lootHintTimerRef.current !== null) {
+      window.clearTimeout(lootHintTimerRef.current);
+      lootHintTimerRef.current = null;
+    }
+    for (const timer of lootToastTimersRef.current.values()) {
+      window.clearTimeout(timer);
+    }
+    lootToastTimersRef.current.clear();
+    setActiveLootHint(null);
+    setLootToasts([]);
+    setUnseenItemIds([]);
+  }, []);
+
+  const showLootHint = useCallback((hintData: Omit<LootHintNotification, 'id'>) => {
+    if (lootHintTimerRef.current !== null) {
+      window.clearTimeout(lootHintTimerRef.current);
+    }
+    const id = lootNotificationCounterRef.current++;
+    setActiveLootHint({ ...hintData, id });
+    lootHintTimerRef.current = window.setTimeout(() => {
+      lootHintTimerRef.current = null;
+      setActiveLootHint((cur) => (cur?.id === id ? null : cur));
+    }, hintData.durationMs);
+  }, []);
+
+  const enqueueLootToast = useCallback((toastData: Omit<LootToastNotification, 'id'>) => {
+    const id = lootNotificationCounterRef.current++;
+    const toast: LootToastNotification = { ...toastData, id };
+    setLootToasts((prev) => {
+      const next = pushLootToast(prev, toast);
+      const nextIds = new Set(next.map((t) => t.id));
+      for (const old of prev) {
+        if (!nextIds.has(old.id)) {
+          const oldTimer = lootToastTimersRef.current.get(old.id);
+          if (oldTimer !== undefined) {
+            window.clearTimeout(oldTimer);
+            lootToastTimersRef.current.delete(old.id);
+          }
+        }
+      }
+      return next;
+    });
+    const timer = window.setTimeout(() => {
+      lootToastTimersRef.current.delete(id);
+      setLootToasts((prev) => prev.filter((t) => t.id !== id));
+    }, toastData.durationMs);
+    lootToastTimersRef.current.set(id, timer);
+  }, []);
+
+  const markInventoryViewed = useCallback(() => {
+    setUnseenItemIds((prev) => (prev.length === 0 ? prev : []));
   }, []);
 
   const showNarrativeOverlay = useCallback(
@@ -550,6 +660,14 @@ export default function App() {
     phaserBridge.setCallbacks({
       onHudUpdate: (snapshot) => {
         setHud(snapshot);
+        setUnseenItemIds((prev) =>
+          prev.length === 0
+            ? prev
+            : pruneUnseenItemIds(
+                prev,
+                snapshot.inventory.map((i) => i.id)
+              )
+        );
       },
       onLevelUpOffer: (payload) => {
         setLevelUpOffer(payload);
@@ -750,12 +868,60 @@ export default function App() {
       onMythicPicked: () => {
         tryTriggerWhisper('first_mythic', 450);
       },
+      onGearDropped: (_item, source) => {
+        const result = evaluateGearDropHint(lootDiscoveryRef.current, Date.now(), source);
+        if (result.nextState !== lootDiscoveryRef.current) {
+          lootDiscoveryRef.current = result.nextState;
+          saveLootDiscoveryState(result.nextState);
+        }
+        if (result.hint) {
+          showLootHint(result.hint);
+        }
+      },
+      onGearCollected: (item, autoSold, hasEquippedAny) => {
+        if (!autoSold) {
+          const isViewingInventory =
+            activeModalRef.current === 'character' && characterTabRef.current === 'inventory';
+          if (!isViewingInventory) {
+            setUnseenItemIds((prev) => addUnseenItemId(prev, item.id));
+          }
+
+          const hintEval = evaluateGearPickupHint(
+            lootDiscoveryRef.current,
+            Date.now(),
+            hasEquippedAny
+          );
+          if (hintEval.nextState !== lootDiscoveryRef.current) {
+            lootDiscoveryRef.current = hintEval.nextState;
+            saveLootDiscoveryState(hintEval.nextState);
+          }
+          if (hintEval.hint) {
+            showLootHint(hintEval.hint);
+          }
+        }
+
+        if (shouldShowRareLootToast(item.rarity)) {
+          enqueueLootToast({
+            item,
+            durationMs: getLootToastDurationMs(item.rarity),
+          });
+        }
+      },
+      onGearEquipped: () => {
+        const nextDiscovery = markEquipmentEquipped(lootDiscoveryRef.current);
+        if (nextDiscovery !== lootDiscoveryRef.current) {
+          lootDiscoveryRef.current = nextDiscovery;
+          saveLootDiscoveryState(nextDiscovery);
+        }
+        dismissLootHint();
+      },
       onRunEnded: (summary) => {
         setRunSummary(summary);
         setActiveModal(null);
         setLevelUpOffer(null);
         setActiveEvent(null);
         setChapterTransition(null);
+        clearLootNotifications();
         document.body.dataset.state = 'gameover';
         setGameState('gameover');
 
@@ -796,7 +962,15 @@ export default function App() {
       },
     });
     return () => phaserBridge.setCallbacks(null);
-  }, [showNarrativeOverlay, tryTriggerWhisper, updateSave]);
+  }, [
+    clearLootNotifications,
+    dismissLootHint,
+    enqueueLootToast,
+    showLootHint,
+    showNarrativeOverlay,
+    tryTriggerWhisper,
+    updateSave,
+  ]);
 
   const launchRunNow = useCallback(
     (overrideClass?: ClassId) => {
@@ -812,13 +986,15 @@ export default function App() {
       setLevelUpOffer(null);
       setActiveEvent(null);
       setRunSummary(null);
-      setNarrativeOverlay(null);
+      dismissNarrativeOverlay();
       setChapterTransition(null);
+      clearLootNotifications();
+      lootDiscoveryRef.current = loadLootDiscoveryState();
       document.body.dataset.state = 'playing';
       setGameState('playing');
       phaserBridge.getController()?.startNewRun(cls, saveRef.current);
     },
-    [updateSave]
+    [clearLootNotifications, dismissNarrativeOverlay, updateSave]
   );
 
   const startRun = useCallback(
@@ -917,19 +1093,27 @@ export default function App() {
     setActiveEvent(null);
     setRunSummary(null);
     setChapterTransition(null);
-    setNarrativeOverlay(null);
+    dismissNarrativeOverlay();
+    clearLootNotifications();
     document.body.dataset.state = 'title';
     setGameState('title');
     if (pendingCloudSyncDirtyRef.current) {
       void flushCloudSaveNow();
     }
-  }, [flushCloudSaveNow]);
+  }, [clearLootNotifications, dismissNarrativeOverlay, flushCloudSaveNow]);
 
   const openCharacterTab = useCallback((tab: 'inventory' | 'skills' | 'stats') => {
     if (gameStateRef.current !== 'playing') return;
     if (activeModalRef.current === 'levelUp' || activeModalRef.current === 'event') return;
     setCharacterTab(tab);
     setActiveModal('character');
+    phaserBridge.getController()?.setPaused(true);
+  }, []);
+
+  const openSettingsInGame = useCallback(() => {
+    if (gameStateRef.current !== 'playing') return;
+    if (activeModalRef.current === 'levelUp' || activeModalRef.current === 'event') return;
+    setActiveModal('settings');
     phaserBridge.getController()?.setPaused(true);
   }, []);
 
@@ -971,7 +1155,7 @@ export default function App() {
           if (modal === 'character') {
             resumePlaying();
           } else if (modal === 'settings') {
-            setActiveModal(null);
+            resumePlaying();
           } else if (!modal) {
             openPause();
           }
@@ -1177,8 +1361,15 @@ export default function App() {
           hud={hud}
           settings={save.settings}
           narrativeOverlay={narrativeOverlay}
+          unseenInventoryCount={unseenItemIds.length}
+          lootHint={activeLootHint}
+          lootToasts={lootToasts}
+          onDismissLootHint={dismissLootHint}
+          onDismissLootToast={dismissLootToast}
+          onDismissNarrativeOverlay={dismissNarrativeOverlay}
           onOpenCharacterTab={openCharacterTab}
           onToggleMute={toggleMute}
+          onOpenSettings={openSettingsInGame}
           onOpenPause={openPause}
         />
       )}
@@ -1293,7 +1484,13 @@ export default function App() {
 
       {/* Character Overlay (Inventory, Skills/Synergies, Attributes) */}
       {activeModal === 'character' && hud && (
-        <CharacterOverlay hud={hud} initialTab={characterTab} onClose={resumePlaying} />
+        <CharacterOverlay
+          hud={hud}
+          initialTab={characterTab}
+          unseenItemIds={unseenItemIds}
+          onViewedInventory={markInventoryViewed}
+          onClose={resumePlaying}
+        />
       )}
 
       {/* Random Dungeon Event Modal */}
@@ -1334,7 +1531,13 @@ export default function App() {
           isCloudAccount={Boolean(profile)}
           onUpdate={handleUpdateSettings}
           onResetSave={handleResetSave}
-          onClose={() => setActiveModal(null)}
+          onClose={() => {
+            if (gameState === 'playing') {
+              resumePlaying();
+            } else {
+              setActiveModal(null);
+            }
+          }}
         />
       )}
 

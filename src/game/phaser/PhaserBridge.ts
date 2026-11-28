@@ -3,6 +3,7 @@ import type {
   ClassId,
   EquipmentItem,
   EquipmentSlot,
+  Rarity,
   RunHUDSnapshot,
   RunSummarySnapshot,
   SaveData,
@@ -49,6 +50,9 @@ export interface BridgeCallbacks {
     bossId?: string
   ) => void;
   onMythicPicked?: () => void;
+  onGearDropped?: (item: EquipmentItem, source: 'enemy' | 'other') => void;
+  onGearCollected?: (item: EquipmentItem, inventoryFullSold: boolean, hasEquippedAny: boolean) => void;
+  onGearEquipped?: (item: EquipmentItem) => void;
 }
 
 export interface DungeonController {
@@ -76,6 +80,14 @@ export interface DungeonController {
   getCurrentHud: () => RunHUDSnapshot | null;
   debugGrantXp?: (amount: number) => void;
   debugJumpToFloor?: (floor: number) => void;
+  debugSpawnLoot?: (rarity: Rarity, offsetX?: number, offsetY?: number) => void;
+  getLootGlowStats?: () => {
+    activeEmitters: number;
+    activeParticles: number;
+    poolCapacity: number;
+    maxAllowedParticles: number;
+    quality: SettingsData['graphicsQuality'];
+  } | null;
 }
 
 class PhaserBridge {
@@ -148,6 +160,18 @@ class PhaserBridge {
 
   public emitMythicPicked() {
     this.callbacks?.onMythicPicked?.();
+  }
+
+  public emitGearDropped(item: EquipmentItem, source: 'enemy' | 'other') {
+    this.callbacks?.onGearDropped?.(item, source);
+  }
+
+  public emitGearCollected(item: EquipmentItem, inventoryFullSold: boolean, hasEquippedAny: boolean) {
+    this.callbacks?.onGearCollected?.(item, inventoryFullSold, hasEquippedAny);
+  }
+
+  public emitGearEquipped(item: EquipmentItem) {
+    this.callbacks?.onGearEquipped?.(item);
   }
 }
 
