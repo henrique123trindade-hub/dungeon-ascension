@@ -1,7 +1,30 @@
+import { COMPETITIVE_TITLES, createDefaultCompetitiveStats } from '../data/rankings';
 import { matchesSecretCodeEntry, SECRET_CODES } from '../data/secretCodes';
-import type { AvatarId, ClassId, PermanentUpgrades, RunRecord, SaveData } from '../types';
+import type { AvatarId, ClassId, CompetitiveStats, PermanentUpgrades, RunRecord, SaveData } from '../types';
 import { createDefaultSave, syncAchievements, validateAndMigrateSave } from './saveManager';
 import { mergeNarrativeProgress } from './narrativeManager';
+
+export function mergeCompetitiveStats(
+  a?: CompetitiveStats,
+  b?: CompetitiveStats
+): CompetitiveStats {
+  const left = a ?? createDefaultCompetitiveStats();
+  const right = b ?? createDefaultCompetitiveStats();
+  const classBestFloors: Partial<Record<ClassId, number>> = { ...left.classBestFloors };
+  for (const [k, v] of Object.entries(right.classBestFloors) as Array<[ClassId, number | undefined]>) {
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      classBestFloors[k] = Math.max(classBestFloors[k] ?? 0, Math.floor(v));
+    }
+  }
+  return {
+    highestCombo: Math.max(left.highestCombo, right.highestCombo),
+    totalGoldEarned: Math.max(left.totalGoldEarned, right.totalGoldEarned),
+    highestSingleHit: Math.max(left.highestSingleHit, right.highestSingleHit),
+    noDamageFloor10: Boolean(left.noDamageFloor10 || right.noDamageFloor10),
+    classBestFloors,
+    unlockedTitles: Array.from(new Set([...left.unlockedTitles, ...right.unlockedTitles])).slice(0, 32),
+  };
+}
 
 export interface UsernameValidationResult {
   valid: boolean;
@@ -248,6 +271,7 @@ export function mergeLocalAndCloudSave(localRaw: SaveData, cloudRaw: SaveData): 
     records: mergedRecords,
     settings: cloud.saveVersion >= local.saveVersion ? cloud.settings : local.settings,
     narrative: mergeNarrativeProgress(cloud.narrative, local.narrative),
+    competitive: mergeCompetitiveStats(cloud.competitive, local.competitive),
   });
 
   return syncAchievements(merged).save;
@@ -268,20 +292,28 @@ export function reconcileSameAccountSave(local: SaveData, cloud: SaveData): {
     );
     const preservedCodes = Array.from(new Set([...cloud.redeemedCodes, ...local.redeemedCodes]));
     const preservedNarrative = mergeNarrativeProgress(cloud.narrative, local.narrative);
+    const preservedCompetitive = mergeCompetitiveStats(cloud.competitive, local.competitive);
     const narrativeAdvanced =
       preservedNarrative.collectedFragments.length > cloud.narrative.collectedFragments.length ||
       preservedNarrative.discoveredChapters.length > cloud.narrative.discoveredChapters.length ||
       preservedNarrative.defeatedBosses.length > cloud.narrative.defeatedBosses.length ||
       (preservedNarrative.introSeen && !cloud.narrative.introSeen);
+    const competitiveAdvanced =
+      preservedCompetitive.unlockedTitles.length > (cloud.competitive?.unlockedTitles.length ?? 0) ||
+      preservedCompetitive.highestCombo > (cloud.competitive?.highestCombo ?? 0) ||
+      preservedCompetitive.totalGoldEarned > (cloud.competitive?.totalGoldEarned ?? 0) ||
+      preservedCompetitive.highestSingleHit > (cloud.competitive?.highestSingleHit ?? 0);
     const needsSecretPush =
       preservedSecrets.length > cloud.unlockedSecretClasses.length ||
       preservedCodes.length > cloud.redeemedCodes.length ||
-      narrativeAdvanced;
+      narrativeAdvanced ||
+      competitiveAdvanced;
     const resolved = validateAndMigrateSave({
       ...cloud,
       unlockedSecretClasses: preservedSecrets,
       redeemedCodes: preservedCodes,
       narrative: preservedNarrative,
+      competitive: preservedCompetitive,
       saveVersion: needsSecretPush ? cloud.saveVersion + 1 : cloud.saveVersion,
     });
     return { resolved, shouldPushToCloud: needsSecretPush };
@@ -318,6 +350,8 @@ export interface PlayerTitleDef {
   id: string;
   label: string;
   requirement: string;
+  competitive?: boolean;
+  accentColor?: string;
   isUnlocked: (save: SaveData) => boolean;
 }
 
@@ -370,6 +404,14 @@ export const PLAYER_TITLES: ReadonlyArray<PlayerTitleDef> = [
     requirement: 'Desbloqueie ao menos uma classe secreta',
     isUnlocked: (s) => s.unlockedSecretClasses.length >= 1,
   },
+  ...COMPETITIVE_TITLES.map((ct) => ({
+    id: ct.id,
+    label: ct.label,
+    requirement: ct.requirement,
+    competitive: true,
+    accentColor: ct.accentColor,
+    isUnlocked: ct.isUnlockedFromSave,
+  })),
 ];
 
 export function getUnlockedTitles(save: SaveData): PlayerTitleDef[] {
@@ -378,6 +420,10 @@ export function getUnlockedTitles(save: SaveData): PlayerTitleDef[] {
 
 export function getTitleLabel(titleId: string): string {
   return PLAYER_TITLES.find((t) => t.id === titleId)?.label ?? 'Iniciante da Masmorra';
+}
+
+export function getTitleDef(titleId: string): PlayerTitleDef | undefined {
+  return PLAYER_TITLES.find((t) => t.id === titleId);
 }
 
 const VALID_CLASS_SET = new Set<ClassId>([
@@ -439,6 +485,10 @@ export function createResetSavePreservingSecrets(current: SaveData): SaveData {
       unlockedCinematics: [...current.narrative.unlockedCinematics],
       unlockedRevelations: [...current.narrative.unlockedRevelations],
       triggeredWhispers: [...current.narrative.triggeredWhispers],
+    },
+    competitive: {
+      ...createDefaultCompetitiveStats(),
+      unlockedTitles: [...(current.competitive?.unlockedTitles ?? [])],
     },
   };
 }

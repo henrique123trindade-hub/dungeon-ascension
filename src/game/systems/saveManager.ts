@@ -1,9 +1,11 @@
 import { ACHIEVEMENTS, getPermanentUpgradeCost, PERMANENT_UPGRADES } from '../data/achievements';
+import { createDefaultCompetitiveStats, evaluateMilestoneCompetitiveTitles } from '../data/rankings';
 import { matchesSecretCodeEntry, SECRET_CODES } from '../data/secretCodes';
 import { SKILLS } from '../data/skills';
 import type {
   CastMode,
   ClassId,
+  CompetitiveStats,
   PermanentUpgrades,
   RunRecord,
   SaveData,
@@ -22,6 +24,7 @@ export function createDefaultSettings(): SettingsData {
     masterVolume: 0.7,
     sfxVolume: 0.85,
     muted: false,
+    ambientMuted: false,
     graphicsQuality: 'high',
     screenShake: true,
     damageNumbers: true,
@@ -72,6 +75,7 @@ export function createDefaultSave(): SaveData {
     records: [],
     settings: createDefaultSettings(),
     narrative: createDefaultNarrativeProgress(),
+    competitive: createDefaultCompetitiveStats(),
   };
 }
 
@@ -128,6 +132,7 @@ export function validateAndMigrateSave(raw: unknown): SaveData {
     masterVolume: Math.min(1, num(setRaw.masterVolume, 0.7)),
     sfxVolume: Math.min(1, num(setRaw.sfxVolume, 0.85)),
     muted: typeof setRaw.muted === 'boolean' ? setRaw.muted : false,
+    ambientMuted: typeof setRaw.ambientMuted === 'boolean' ? setRaw.ambientMuted : false,
     graphicsQuality:
       setRaw.graphicsQuality === 'low' || setRaw.graphicsQuality === 'medium' || setRaw.graphicsQuality === 'high'
         ? setRaw.graphicsQuality
@@ -230,7 +235,44 @@ export function validateAndMigrateSave(raw: unknown): SaveData {
     totalRuns,
   });
 
-  return {
+  const compRaw = (obj.competitive && typeof obj.competitive === 'object'
+    ? obj.competitive
+    : {}) as Record<string, unknown>;
+
+  const classBestFloors: Partial<Record<ClassId, number>> = {};
+  if (compRaw.classBestFloors && typeof compRaw.classBestFloors === 'object') {
+    for (const [k, v] of Object.entries(compRaw.classBestFloors as Record<string, unknown>)) {
+      if (VALID_CLASSES.includes(k as ClassId) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+        classBestFloors[k as ClassId] = Math.min(9999, Math.floor(v));
+      }
+    }
+  }
+  for (const r of records) {
+    if (r && VALID_CLASSES.includes(r.classId) && typeof r.floor === 'number' && r.floor > 0) {
+      const f = Math.min(9999, Math.floor(r.floor));
+      classBestFloors[r.classId] = Math.max(classBestFloors[r.classId] ?? 0, f);
+    }
+  }
+
+  const unlockedTitles = Array.isArray(compRaw.unlockedTitles)
+    ? Array.from(
+        new Set(
+          compRaw.unlockedTitles
+            .filter((s): s is string => typeof s === 'string' && /^[a-z0-9_]{1,48}$/.test(s))
+        )
+      ).slice(0, 32)
+    : [];
+
+  const competitiveBase: CompetitiveStats = {
+    highestCombo: Math.min(100_000, Math.floor(num(compRaw.highestCombo, 0))),
+    totalGoldEarned: Math.min(500_000_000, Math.floor(num(compRaw.totalGoldEarned, 0))),
+    highestSingleHit: Math.min(50_000_000, Math.floor(num(compRaw.highestSingleHit, 0))),
+    noDamageFloor10: typeof compRaw.noDamageFloor10 === 'boolean' ? compRaw.noDamageFloor10 : false,
+    classBestFloors,
+    unlockedTitles,
+  };
+
+  const resultSave: SaveData = {
     version: SAVE_VERSION,
     saveVersion: Math.max(1, Math.floor(num(obj.saveVersion, 1, 1))),
     crystals: Math.min(10000000, Math.floor(num(obj.crystals, def.crystals))),
@@ -253,7 +295,15 @@ export function validateAndMigrateSave(raw: unknown): SaveData {
     records,
     settings,
     narrative,
+    competitive: competitiveBase,
   };
+
+  resultSave.competitive = {
+    ...competitiveBase,
+    unlockedTitles: evaluateMilestoneCompetitiveTitles(resultSave),
+  };
+
+  return resultSave;
 }
 
 export function loadSaveData(): SaveData {

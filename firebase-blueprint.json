@@ -98,6 +98,10 @@
           "type": "number",
           "description": "Count of unlocked achievements."
         },
+        "competitive": {
+          "type": "object",
+          "description": "Non-PII competitive records (highest combo, total gold earned, highest hit, class best floors, and unlocked competitive titles)."
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",
@@ -275,6 +279,10 @@
           "type": "object",
           "description": "Permanent narrative, lore, chapter, memory fragment, boss revelation, whisper, and cinematic unlock state."
         },
+        "competitive": {
+          "type": "object",
+          "description": "Permanent competitive ranking records and unlocked cosmetic titles."
+        },
         "updatedAt": {
           "type": "string",
           "format": "date-time"
@@ -432,6 +440,117 @@
         }
       },
       "required": ["uid", "username", "createdAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Verified non-PII global ranking entry for a specific category and time period bucket.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "username": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 20,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "avatarId": {
+          "type": "string",
+          "enum": [
+            "crest_emblem",
+            "warrior",
+            "assassin",
+            "mage",
+            "necromancer",
+            "archer",
+            "slatt",
+            "farid",
+            "baldasso"
+          ]
+        },
+        "equippedTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[a-z0-9_]+$"
+        },
+        "classId": {
+          "type": "string",
+          "enum": [
+            "warrior",
+            "assassin",
+            "mage",
+            "necromancer",
+            "archer",
+            "slatt",
+            "farid",
+            "baldasso"
+          ]
+        },
+        "score": {
+          "type": "number"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "highest_floor",
+            "total_kills",
+            "boss_kills",
+            "highest_level",
+            "highest_combo",
+            "total_gold",
+            "ascensions",
+            "highest_hit",
+            "class_master"
+          ]
+        },
+        "periodKey": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 24
+        },
+        "boardId": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 80
+        },
+        "lastRunId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 64
+        },
+        "isLegitimate": {
+          "type": "boolean"
+        },
+        "validationToken": {
+          "type": "string",
+          "minLength": 16,
+          "maxLength": 96
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "username",
+        "avatarId",
+        "equippedTitle",
+        "classId",
+        "score",
+        "category",
+        "periodKey",
+        "boardId",
+        "lastRunId",
+        "isLegitimate",
+        "validationToken",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -458,6 +577,10 @@
     "/usernames/{usernameLower}": {
       "schema": { "$ref": "#/entities/UsernameReservation" },
       "description": "Unique lowercase username reservation documents preventing duplicate player names."
+    },
+    "/leaderboards/{boardId}/entries/{uid}": {
+      "schema": { "$ref": "#/entities/LeaderboardEntry" },
+      "description": "Publicly readable, server-validated non-PII global ranking entries partitioned by category and automatic period bucket."
     }
   }
 }

@@ -2,11 +2,23 @@ import type { Rarity, SettingsData } from '../types';
 
 const FARID_VOICE_URL = '/assets/aistudio/ssstik__mp3cut.net__c9a7cf13.mp3';
 
+export function computeAmbientGain(
+  masterVolume: number,
+  muted: boolean,
+  ambientMuted: boolean
+): number {
+  if (muted || ambientMuted || !Number.isFinite(masterVolume) || masterVolume <= 0) {
+    return 0;
+  }
+  return Math.min(0.11, Math.max(0, masterVolume) * 0.075);
+}
+
 class AudioEngine {
   private ctx: AudioContext | null = null;
   private masterVolume = 0.7;
   private sfxVolume = 0.85;
   private muted = false;
+  private ambientMuted = false;
 
   private faridVoiceRawPromise: Promise<ArrayBuffer | null> | null = null;
   private faridVoiceRaw: ArrayBuffer | null = null;
@@ -19,6 +31,12 @@ class AudioEngine {
   private ambientGain: GainNode | null = null;
   private ambientOscs: OscillatorNode[] = [];
   private ambientMode: string | null = null;
+  private lastAmbientRequest: {
+    modeKey: string;
+    freqs: number[];
+    filterFreq: number;
+    wave: OscillatorType;
+  } | null = null;
 
   constructor() {
     this.preloadFaridVoice();
@@ -28,6 +46,7 @@ class AudioEngine {
     this.masterVolume = settings.masterVolume;
     this.sfxVolume = settings.sfxVolume;
     this.muted = settings.muted;
+    this.ambientMuted = Boolean(settings.ambientMuted);
 
     const voiceVol = this.muted ? 0 : Math.min(1, Math.max(0, this.masterVolume * this.sfxVolume));
     if (this.faridVoiceGain && this.ctx) {
@@ -37,9 +56,15 @@ class AudioEngine {
       audio.muted = this.muted;
       audio.volume = voiceVol;
     }
-    if (this.ambientGain && this.ctx) {
-      const ambVol = this.muted ? 0 : Math.min(0.11, this.masterVolume * 0.085);
+
+    const ambVol = computeAmbientGain(this.masterVolume, this.muted, this.ambientMuted);
+    if (ambVol <= 0) {
+      this.stopAmbientOscillatorsOnly();
+    } else if (this.ambientGain && this.ctx && this.ambientOscs.length > 0) {
       this.ambientGain.gain.setTargetAtTime(ambVol, this.ctx.currentTime, 0.15);
+    } else if (this.lastAmbientRequest) {
+      const req = this.lastAmbientRequest;
+      this.startAmbientChord(req.modeKey, req.freqs, req.filterFreq, req.wave);
     }
   }
 
@@ -76,8 +101,8 @@ class AudioEngine {
       });
   }
 
-  private getContext(): AudioContext | null {
-    if (this.muted || this.masterVolume <= 0 || this.sfxVolume <= 0) return null;
+  private ensureAudioContext(): AudioContext | null {
+    if (this.muted || this.masterVolume <= 0) return null;
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -95,6 +120,11 @@ class AudioEngine {
       this.ensureFaridVoiceDecoded(this.ctx);
     }
     return this.ctx;
+  }
+
+  private getContext(): AudioContext | null {
+    if (this.sfxVolume <= 0) return null;
+    return this.ensureAudioContext();
   }
 
   private gainLevel(base: number): number {
@@ -614,34 +644,48 @@ class AudioEngine {
     this.playTone({ type: 'triangle', freqStart: 420, freqEnd: 320, duration: 0.05, gain: 0.08 });
   }
 
-  public stopAmbience() {
+  private stopAmbientOscillatorsOnly() {
     this.ambientMode = null;
-    if (this.ambientGain && this.ctx) {
+    const gainNode = this.ambientGain;
+    this.ambientGain = null;
+    if (gainNode && this.ctx) {
       try {
-        this.ambientGain.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.12);
+        gainNode.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.12);
       } catch {
         // Ignore
       }
     }
     const oscs = this.ambientOscs;
     this.ambientOscs = [];
-    setTimeout(() => {
-      for (const osc of oscs) {
-        try {
-          osc.stop();
-          osc.disconnect();
-        } catch {
-          // Ignore
+    if (oscs.length > 0) {
+      setTimeout(() => {
+        for (const osc of oscs) {
+          try {
+            osc.stop();
+            osc.disconnect();
+          } catch {
+            // Ignore
+          }
         }
-      }
-    }, 240);
+      }, 240);
+    }
+  }
+
+  public stopAmbience() {
+    this.lastAmbientRequest = null;
+    this.stopAmbientOscillatorsOnly();
   }
 
   private startAmbientChord(modeKey: string, freqs: number[], filterFreq: number, wave: OscillatorType = 'sine') {
-    if (this.ambientMode === modeKey) return;
-    this.stopAmbience();
-    if (this.muted || this.masterVolume <= 0) return;
-    const ctx = this.getContext();
+    this.lastAmbientRequest = { modeKey, freqs, filterFreq, wave };
+    const targetVol = computeAmbientGain(this.masterVolume, this.muted, this.ambientMuted);
+    if (targetVol <= 0) {
+      this.stopAmbientOscillatorsOnly();
+      return;
+    }
+    if (this.ambientMode === modeKey && this.ambientOscs.length > 0) return;
+    this.stopAmbientOscillatorsOnly();
+    const ctx = this.ensureAudioContext();
     if (!ctx) return;
 
     try {
@@ -650,7 +694,6 @@ class AudioEngine {
       filter.frequency.setValueAtTime(filterFreq, ctx.currentTime);
 
       const masterAmb = ctx.createGain();
-      const targetVol = Math.min(0.11, this.masterVolume * 0.075);
       masterAmb.gain.setValueAtTime(0.0001, ctx.currentTime);
       masterAmb.gain.linearRampToValueAtTime(targetVol, ctx.currentTime + 1.1);
 
@@ -818,6 +861,7 @@ class AudioEngine {
   }
 
   public playTowerWhisper() {
+    if (this.ambientMuted) return;
     this.playTone({ type: 'sine', freqStart: 185, freqEnd: 138, duration: 0.65, gain: 0.13 });
     this.playTone({ type: 'triangle', freqStart: 370, freqEnd: 277, duration: 0.55, gain: 0.08, delay: 0.14 });
   }

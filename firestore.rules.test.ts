@@ -50,13 +50,14 @@ test('Dirty Dozen #8-#12: versioned anti-overwrite saves, monotonic stats, immut
 
 test('Every Firestore collection in firebase-blueprint.json is secured in firestore.rules', () => {
   const paths = Object.keys(blueprint.firestore);
-  assert.equal(paths.length, 6);
+  assert.equal(paths.length, 7);
   assert.ok(rulesContent.includes('match /players/{uid}'));
   assert.ok(rulesContent.includes('match /private/account'));
   assert.ok(rulesContent.includes('match /private/save'));
   assert.ok(rulesContent.includes('match /redemptions/{codeId}'));
   assert.ok(rulesContent.includes('match /runs/{runId}'));
   assert.ok(rulesContent.includes('match /usernames/{usernameLower}'));
+  assert.ok(rulesContent.includes('match /leaderboards/{boardId}/entries/{uid}'));
 });
 
 test('Narrative progression and loot filter schema are strictly validated in firestore.rules and present in blueprint', () => {
@@ -67,4 +68,13 @@ test('Narrative progression and loot filter schema are strictly validated in fir
   assert.match(rulesContent, /s\.lootFilterMode in \['normal', 'smart', 'auto_sell'\]/);
   const saveEntity = blueprint.entities['PlayerCloudSave'] as { properties?: Record<string, unknown> } | undefined;
   assert.ok(saveEntity?.properties && 'narrative' in saveEntity.properties);
+});
+
+test('Global leaderboards enforce anti-cheat token, legitimacy flag, monotonic score, and no-delete integrity', () => {
+  assert.match(rulesContent, /function isValidCompetitiveStats\(c\)/);
+  assert.match(rulesContent, /function isValidLeaderboardEntry\(data, uid, boardId\)/);
+  assert.match(rulesContent, /data\.isLegitimate == true/);
+  assert.match(rulesContent, /incoming\(\)\.score >= existing\(\)\.score/);
+  assert.match(rulesContent, /match \/leaderboards\/\{boardId\}\/entries\/\{uid\}[\s\S]*?allow delete:\s*if false;/);
+  assert.ok('LeaderboardEntry' in blueprint.entities);
 });

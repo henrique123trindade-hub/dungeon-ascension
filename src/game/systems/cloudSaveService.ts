@@ -22,11 +22,13 @@ import {
   where,
 } from 'firebase/firestore';
 import { auth, db, googleAuthProvider, handleFirestoreError, OperationType } from '../../lib/firebase';
+import { createDefaultCompetitiveStats, evaluateMilestoneCompetitiveTitles } from '../data/rankings';
 import { findSecretCodeDefById, matchesSecretCodeEntry, SECRET_CODES, type SecretCodeDef } from '../data/secretCodes';
 import type {
   AuthProviderType,
   AvatarId,
   ClassId,
+  CompetitiveStats,
   PlayerAccountMeta,
   PlayerProfileData,
   RunRecord,
@@ -35,6 +37,7 @@ import type {
 import {
   computeFavoriteClass,
   createResetSavePreservingSecrets,
+  mergeCompetitiveStats,
   validateUsername,
 } from './accountLogic';
 import { normalizeLootFilterMode } from './equipmentManager';
@@ -265,6 +268,27 @@ function sanitizeRunRecords(records: unknown): RunRecord[] {
   return out;
 }
 
+function sanitizeCompetitivePayload(raw?: CompetitiveStats): CompetitiveStats {
+  const src = raw ?? createDefaultCompetitiveStats();
+  const classBestFloors: Partial<Record<ClassId, number>> = {};
+  for (const [k, v] of Object.entries(src.classBestFloors ?? {})) {
+    if (VALID_RECORD_CLASSES.has(k as ClassId) && typeof v === 'number' && Number.isFinite(v) && v >= 0) {
+      classBestFloors[k as ClassId] = clampInt(v, 0, 9999, 0);
+    }
+  }
+  const unlockedTitles = sanitizeStringArray(src.unlockedTitles, 32).filter((t) =>
+    /^[a-z0-9_]{1,48}$/.test(t)
+  );
+  return {
+    highestCombo: clampInt(src.highestCombo, 0, 100_000, 0),
+    totalGoldEarned: clampInt(src.totalGoldEarned, 0, 500_000_000, 0),
+    highestSingleHit: clampInt(src.highestSingleHit, 0, 50_000_000, 0),
+    noDamageFloor10: Boolean(src.noDamageFloor10),
+    classBestFloors,
+    unlockedTitles,
+  };
+}
+
 function buildSaveDocPayload(
   uid: string,
   saveInput: SaveData,
@@ -311,6 +335,7 @@ function buildSaveDocPayload(
       masterVolume: clampUnitFloat(s.settings.masterVolume, 0.7),
       sfxVolume: clampUnitFloat(s.settings.sfxVolume, 0.85),
       muted: Boolean(s.settings.muted),
+      ambientMuted: Boolean(s.settings.ambientMuted),
       graphicsQuality: s.settings.graphicsQuality,
       screenShake: Boolean(s.settings.screenShake),
       damageNumbers: Boolean(s.settings.damageNumbers),
@@ -335,6 +360,7 @@ function buildSaveDocPayload(
       triggeredWhispers: sanitizeStringArray(s.narrative.triggeredWhispers, 16),
       infiniteAscensionUnlocked: Boolean(s.narrative.infiniteAscensionUnlocked),
     },
+    competitive: sanitizeCompetitivePayload(s.competitive),
     updatedAt: serverTimestamp(),
   };
 }
@@ -455,6 +481,9 @@ export async function loadAccountBundle(user: User): Promise<LoadedAccountBundle
       totalPlayTimeSec: Number(p.totalPlayTimeSec ?? save.totalPlayTimeSec),
       ascensionLevel: Number(p.ascensionLevel ?? save.ascensionLevel),
       achievementsCount: Number(p.achievementsCount ?? save.unlockedAchievements.length),
+      competitive: sanitizeCompetitivePayload(
+        (p.competitive as CompetitiveStats | undefined) ?? save.competitive
+      ),
       createdAtIso: tsToIso(p.createdAt),
       updatedAtIso: tsToIso(p.updatedAt),
       lastLoginAtIso: tsToIso(p.lastLoginAt),
@@ -549,6 +578,7 @@ export async function createInitialAccountDocs(params: {
         totalPlayTimeSec: baseSave.totalPlayTimeSec,
         ascensionLevel: baseSave.ascensionLevel,
         achievementsCount: baseSave.unlockedAchievements.length,
+        competitive: sanitizeCompetitivePayload(baseSave.competitive),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
         lastLoginAt: serverTimestamp(),
@@ -601,6 +631,7 @@ export async function createInitialAccountDocs(params: {
         totalPlayTimeSec: baseSave.totalPlayTimeSec,
         ascensionLevel: baseSave.ascensionLevel,
         achievementsCount: baseSave.unlockedAchievements.length,
+        competitive: sanitizeCompetitivePayload(baseSave.competitive),
         createdAtIso: nowIso,
         updatedAtIso: nowIso,
         lastLoginAtIso: nowIso,
@@ -856,7 +887,12 @@ export async function syncCloudSave(
           redeemedCodes: mergedRedeemed,
           unlockedSecretClasses: mergedSecretClasses,
           narrative: mergeNarrativeProgress(remoteSave.narrative, sanitized.narrative),
+          competitive: mergeCompetitiveStats(remoteSave.competitive, sanitized.competitive),
         });
+        reconciledSave.competitive = {
+          ...(reconciledSave.competitive ?? createDefaultCompetitiveStats()),
+          unlockedTitles: evaluateMilestoneCompetitiveTitles(reconciledSave),
+        };
 
         const payload = buildSaveDocPayload(uid, reconciledSave, {
           redeemedCodes: rawRemote.redeemedCodes,
@@ -956,6 +992,11 @@ export async function syncCloudSave(
             return;
           }
 
+          const mergedComp = mergeCompetitiveStats(
+            remoteProfile.competitive as CompetitiveStats | undefined,
+            payload.competitive
+          );
+
           tx.update(profileRef, {
             bestFloor: Math.max(ceilInt(remoteProfile.bestFloor, 0, 9999, 0), payload.bestFloor),
             bestLevel: Math.max(ceilInt(remoteProfile.bestLevel, 1, 9999, 1), payload.bestLevel),
@@ -966,6 +1007,7 @@ export async function syncCloudSave(
             ascensionLevel: Math.max(ceilInt(remoteProfile.ascensionLevel, 0, 1000, 0), payload.ascensionLevel),
             achievementsCount: clampInt(payload.unlockedAchievements.length, 0, 100, 0),
             favoriteClass: computeFavoriteClass(committedSave),
+            competitive: sanitizeCompetitivePayload(mergedComp),
             updatedAt: serverTimestamp(),
           });
         });

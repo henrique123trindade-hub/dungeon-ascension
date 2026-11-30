@@ -1106,3 +1106,93 @@ export function EquipmentSlotIcon({ slot, className = 'w-5 h-5' }: { slot: Equip
       );
   }
 }
+
+export function HallOfAscendantsIcon({ className = 'w-5 h-5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 32 32" className={className} fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="da-hall-gold" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#fff4c4" />
+          <stop offset="48%" stopColor="#e2ad42" />
+          <stop offset="100%" stopColor="#8f5d19" />
+        </linearGradient>
+      </defs>
+      {/* Goblet / Throne Chalice with Twin Handles & Crown Rim */}
+      <path
+        d="M9 6.5H23V12.5C23 16.6 19.9 19.6 16 19.6C12.1 19.6 9 16.6 9 12.5V6.5Z"
+        fill="url(#da-hall-gold)"
+        stroke="#150d16"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M9 8.5H5.5C5.5 12.4 7 14.8 9.6 15.2M23 8.5H26.5C26.5 12.4 25 14.8 22.4 15.2"
+        stroke="#f4d58d"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <path d="M16 19.6V24.5" stroke="#e2ad42" strokeWidth="2.4" />
+      <path
+        d="M10.5 24.5H21.5L22.5 27.5H9.5L10.5 24.5Z"
+        fill="#b8842e"
+        stroke="#150d16"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+      <polygon points="16,9.5 18.2,12.7 16,15.8 13.8,12.7" fill="#c084fc" stroke="#150d16" strokeWidth="1" />
+    </svg>
+  );
+}
+
+export function RankCrestIcon({
+  rank,
+  className = 'w-6 h-6',
+}: {
+  rank: 1 | 2 | 3;
+  className?: string;
+}) {
+  const palette =
+    rank === 1
+      ? { top: '#fff5c4', mid: '#e5b244', dark: '#8d5b14', gem: '#c084fc' }
+      : rank === 2
+        ? { top: '#f8fafc', mid: '#cbd5e1', dark: '#64748b', gem: '#38bdf8' }
+        : { top: '#fed7aa', mid: '#d97745', dark: '#7c3214', gem: '#fb923c' };
+
+  return (
+    <svg viewBox="0 0 32 32" className={className} fill="none" aria-hidden="true">
+      <polygon
+        points="16,2.5 26,8.2 26,20.2 16,29.5 6,20.2 6,8.2"
+        fill={palette.mid}
+        stroke="#140d18"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <polygon
+        points="16,5 23.5,9.3 23.5,19.1 16,26.6 8.5,19.1 8.5,9.3"
+        fill={palette.dark}
+        fillOpacity="0.45"
+        stroke={palette.top}
+        strokeWidth="1.1"
+        strokeLinejoin="round"
+      />
+      {rank === 1 ? (
+        <path
+          d="M10.5 18.5L11.5 11.5L14.5 14L16 9.8L17.5 14L20.5 11.5L21.5 18.5H10.5Z"
+          fill={palette.top}
+          stroke="#140d18"
+          strokeWidth="1"
+          strokeLinejoin="round"
+        />
+      ) : (
+        <polygon
+          points="16,10 20.5,15 16,20.5 11.5,15"
+          fill={palette.gem}
+          stroke={palette.top}
+          strokeWidth="1.2"
+        />
+      )}
+    </svg>
+  );
+}
+

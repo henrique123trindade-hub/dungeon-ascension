@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SlidingWindowRateLimiter, validateSecretCodeOnServer } from './src/server/secretCodeRegistry.ts';
+import { RunSubmissionDeduplicator, validateRankingSubmission } from './src/server/rankingValidator.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -24,9 +25,45 @@ async function startServer() {
   });
 
   const codeRateLimiter = new SlidingWindowRateLimiter(20, 60_000);
+  const rankingRateLimiter = new SlidingWindowRateLimiter(30, 60_000);
+  const rankingDeduplicator = new RunSubmissionDeduplicator(24 * 60 * 60 * 1000, 10_000);
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
+  });
+
+  /**
+   * Server-side ranking submission anti-cheat validation endpoint.
+   * Rejects test/debug runs, duplicate runIds, impossible progression speeds,
+   * and tampered damage/gold/kill multipliers before Firestore leaderboard sync.
+   */
+  app.post('/api/rankings/validate', (req, res) => {
+    if (req.get('X-Requested-With') !== 'DungeonAscension') {
+      return res.status(403).json({
+        ok: false,
+        legitimate: false,
+        rejectedReasons: ['Cabeçalho de requisição inválido.'],
+      });
+    }
+
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const limit = rankingRateLimiter.check(clientIp);
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      return res.status(429).json({
+        ok: false,
+        legitimate: false,
+        rejectedReasons: [`Muitas validações em sequência. Aguarde ${limit.retryAfterSec}s.`],
+      });
+    }
+
+    const verdict = validateRankingSubmission(req.body, rankingDeduplicator);
+    if (!verdict.ok) {
+      const status = verdict.duplicate ? 409 : 422;
+      return res.status(status).json(verdict);
+    }
+
+    return res.json(verdict);
   });
 
   /**

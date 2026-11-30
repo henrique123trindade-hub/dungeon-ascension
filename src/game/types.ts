@@ -16,7 +16,8 @@ export type ActiveModalType =
   | 'levelUp'
   | 'character'
   | 'event'
-  | 'archive';
+  | 'archive'
+  | 'rankings';
 
 export type SkillId =
   | 'fireball'
@@ -306,6 +307,7 @@ export interface SettingsData {
   masterVolume: number;
   sfxVolume: number;
   muted: boolean;
+  ambientMuted?: boolean;
   graphicsQuality: 'low' | 'medium' | 'high';
   screenShake: boolean;
   damageNumbers: boolean;
@@ -384,6 +386,22 @@ export interface RunRecord {
   ascensionLevel: number;
 }
 
+export interface CompetitiveStats {
+  highestCombo: number;
+  totalGoldEarned: number;
+  highestSingleHit: number;
+  noDamageFloor10: boolean;
+  classBestFloors: Partial<Record<ClassId, number>>;
+  unlockedTitles: string[];
+}
+
+export interface RecordBannerPayload {
+  id: number;
+  title: string;
+  detail: string;
+  accent: 'gold' | 'arcane' | 'emerald' | 'crimson';
+}
+
 export interface SaveData {
   version: number;
   saveVersion: number;
@@ -407,6 +425,7 @@ export interface SaveData {
   records: RunRecord[];
   settings: SettingsData;
   narrative: NarrativeProgress;
+  competitive?: CompetitiveStats;
 }
 
 export type AvatarId =
@@ -438,6 +457,7 @@ export interface PlayerProfileData {
   totalPlayTimeSec: number;
   ascensionLevel: number;
   achievementsCount: number;
+  competitive?: CompetitiveStats;
   createdAtIso: string;
   updatedAtIso: string;
   lastLoginAtIso: string;
@@ -589,6 +609,12 @@ export interface RunSummarySnapshot {
   durationSec: number;
   crystalsEarned: number;
   goldCollected: number;
+  goldEarned?: number;
+  maxCombo?: number;
+  highestSingleHit?: number;
+  damageTakenTotal?: number;
+  noDamageFloor10?: boolean;
+  isTestMode?: boolean;
   isNewFloorRecord: boolean;
   activeSynergies: SynergyId[];
   bossRemainingPct: number | null;

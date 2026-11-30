@@ -4,6 +4,7 @@ import type {
   EquipmentItem,
   EquipmentSlot,
   Rarity,
+  RecordBannerPayload,
   RunHUDSnapshot,
   RunSummarySnapshot,
   SaveData,
@@ -53,10 +54,11 @@ export interface BridgeCallbacks {
   onGearDropped?: (item: EquipmentItem, source: 'enemy' | 'other') => void;
   onGearCollected?: (item: EquipmentItem, inventoryFullSold: boolean, hasEquippedAny: boolean) => void;
   onGearEquipped?: (item: EquipmentItem) => void;
+  onRecordMilestone?: (payload: Omit<RecordBannerPayload, 'id'>) => void;
 }
 
 export interface DungeonController {
-  startNewRun: (classId: ClassId, save: SaveData) => void;
+  startNewRun: (classId: ClassId, save: SaveData, options?: { isTestMode?: boolean }) => void;
   setPaused: (paused: boolean) => void;
   selectUpgrade: (option: UpgradeOption) => { hasMorePending: boolean };
   openNextPendingLevelUp: () => void;
@@ -177,6 +179,10 @@ class PhaserBridge {
 
   public emitGearEquipped(item: EquipmentItem) {
     this.callbacks?.onGearEquipped?.(item);
+  }
+
+  public emitRecordMilestone(payload: Omit<RecordBannerPayload, 'id'>) {
+    this.callbacks?.onRecordMilestone?.(payload);
   }
 }
 

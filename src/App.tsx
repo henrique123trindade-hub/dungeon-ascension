@@ -9,8 +9,10 @@ import { ClassSelectModal } from './components/ClassSelectModal';
 import { CodexModal } from './components/CodexModal';
 import { EventModal } from './components/EventModal';
 import { GameHUD } from './components/GameHUD';
+import { HallOfAscendantsModal } from './components/HallOfAscendantsModal';
 import { LevelUpModal } from './components/LevelUpModal';
 import { ProfileModal } from './components/ProfileModal';
+import { RecordBannerToast } from './components/RecordBannerToast';
 import { RedeemCodeModal } from './components/RedeemCodeModal';
 import { SanctuaryModal } from './components/SanctuaryModal';
 import { GameOverModal, PauseModal, SettingsModal } from './components/SystemModals';
@@ -18,9 +20,11 @@ import { TitleScreen } from './components/TitleScreen';
 import { ACHIEVEMENTS } from './game/data/achievements';
 import { preloadCinematicArtworks } from './game/data/cinematicAssets';
 import { getChapterForFloor, type CinematicDef, type TowerWhisperDef } from './game/data/lore';
+import { createDefaultCompetitiveStats, evaluateMilestoneCompetitiveTitles } from './game/data/rankings';
 import { phaserBridge, type LevelUpOfferPayload } from './game/phaser/PhaserBridge';
 import { PhaserCanvas } from './game/phaser/PhaserCanvas';
 import {
+  getTitleLabel,
   hasMeaningfulLocalProgress,
   mergeLocalAndCloudSave,
   reconcileSameAccountSave,
@@ -40,6 +44,10 @@ import {
   updatePlayerProfile,
 } from './game/systems/cloudSaveService';
 import { normalizeLootFilterMode } from './game/systems/equipmentManager';
+import {
+  submitValidatedRankingUpdate,
+  syncProfileAppearanceToLeaderboards,
+} from './game/systems/rankingService';
 import {
   createDefaultSave,
   loadSaveData,
@@ -79,6 +87,7 @@ import type {
   PermanentUpgrades,
   PlayerAccountMeta,
   PlayerProfileData,
+  RecordBannerPayload,
   RunHUDSnapshot,
   RunRecord,
   RunSummarySnapshot,
@@ -118,6 +127,7 @@ export default function App() {
     isFirstDiscovery: boolean;
   } | null>(null);
   const [narrativeOverlay, setNarrativeOverlay] = useState<NarrativeOverlayPayload | null>(null);
+  const [recordBanner, setRecordBanner] = useState<RecordBannerPayload | null>(null);
   const [unseenItemIds, setUnseenItemIds] = useState<string[]>([]);
   const [activeLootHint, setActiveLootHint] = useState<LootHintNotification | null>(null);
   const [lootToasts, setLootToasts] = useState<LootToastNotification[]>([]);
@@ -146,6 +156,8 @@ export default function App() {
   const pendingStartClassRef = useRef<ClassId | undefined>(undefined);
   const narrativeOverlayCounterRef = useRef(1);
   const narrativeOverlayTimerRef = useRef<number | null>(null);
+  const recordBannerCounterRef = useRef(1);
+  const recordBannerTimerRef = useRef<number | null>(null);
   const delayedWhisperTimerRef = useRef<number | null>(null);
   const lootDiscoveryRef = useRef<LootDiscoveryState>(loadLootDiscoveryState());
   const lootNotificationCounterRef = useRef(1);
@@ -495,6 +507,7 @@ export default function App() {
       if (!cur) return;
       const updated = await updatePlayerProfile(cur, patch);
       setProfile(updated);
+      void syncProfileAppearanceToLeaderboards(updated, saveRef.current).catch(() => {});
     },
     []
   );
@@ -513,6 +526,9 @@ export default function App() {
       if (narrativeOverlayTimerRef.current !== null) {
         window.clearTimeout(narrativeOverlayTimerRef.current);
       }
+      if (recordBannerTimerRef.current !== null) {
+        window.clearTimeout(recordBannerTimerRef.current);
+      }
       if (delayedWhisperTimerRef.current !== null) {
         window.clearTimeout(delayedWhisperTimerRef.current);
       }
@@ -525,6 +541,29 @@ export default function App() {
       lootToastTimersRef.current.clear();
     };
   }, []);
+
+  const dismissRecordBanner = useCallback(() => {
+    if (recordBannerTimerRef.current !== null) {
+      window.clearTimeout(recordBannerTimerRef.current);
+      recordBannerTimerRef.current = null;
+    }
+    setRecordBanner(null);
+  }, []);
+
+  const showRecordBanner = useCallback(
+    (payload: Omit<RecordBannerPayload, 'id'>, durationMs = 4600) => {
+      if (recordBannerTimerRef.current !== null) {
+        window.clearTimeout(recordBannerTimerRef.current);
+      }
+      const id = recordBannerCounterRef.current++;
+      setRecordBanner({ ...payload, id });
+      recordBannerTimerRef.current = window.setTimeout(() => {
+        recordBannerTimerRef.current = null;
+        setRecordBanner((cur) => (cur?.id === id ? null : cur));
+      }, durationMs);
+    },
+    []
+  );
 
   const dismissNarrativeOverlay = useCallback(() => {
     if (narrativeOverlayTimerRef.current !== null) {
@@ -936,6 +975,9 @@ export default function App() {
         }
         dismissLootHint();
       },
+      onRecordMilestone: (payload) => {
+        showRecordBanner(payload, 4400);
+      },
       onRunEnded: (summary) => {
         setRunSummary(summary);
         setActiveModal(null);
@@ -946,8 +988,9 @@ export default function App() {
         document.body.dataset.state = 'gameover';
         setGameState('gameover');
 
+        const runId = `run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
         const record: RunRecord = {
-          id: `run_${Date.now().toString(36)}`,
+          id: runId,
           date: new Date().toISOString(),
           classId: summary.classId,
           floor: summary.floor,
@@ -959,26 +1002,107 @@ export default function App() {
           ascensionLevel: saveRef.current.ascensionLevel,
         };
 
+        const runGoldEarned = Math.max(0, Math.floor(summary.goldEarned ?? 0));
+        const runMaxCombo = Math.max(0, Math.floor(summary.maxCombo ?? 0));
+        const runHighestHit = Math.max(0, Math.floor(summary.highestSingleHit ?? 0));
+        const runDamageTaken = Math.max(0, Math.floor(summary.damageTakenTotal ?? 0));
+        const runNoDamageFloor10 = Boolean(summary.noDamageFloor10);
+        const runIsTestMode = Boolean(summary.isTestMode);
+
+        let updatedSaveForRanking: SaveData = saveRef.current;
+
         updateSave(
-          (prev) => ({
-            ...prev,
-            totalRuns: prev.totalRuns + 1,
-            totalPlayTimeSec: prev.totalPlayTimeSec + Math.max(0, Math.floor(summary.durationSec)),
-            bestFloor: Math.max(prev.bestFloor, summary.floor),
-            bestLevel: Math.max(prev.bestLevel, summary.level),
-            records: [record, ...prev.records]
-              .sort((a, b) => b.floor - a.floor || b.level - a.level)
-              .slice(0, 20),
-          }),
+          (prev) => {
+            const prevComp = prev.competitive ?? createDefaultCompetitiveStats();
+            const nextClassBest = {
+              ...prevComp.classBestFloors,
+              [summary.classId]: Math.max(
+                prevComp.classBestFloors[summary.classId] ?? 0,
+                summary.floor
+              ),
+            };
+            const draft: SaveData = {
+              ...prev,
+              totalRuns: prev.totalRuns + 1,
+              totalPlayTimeSec: prev.totalPlayTimeSec + Math.max(0, Math.floor(summary.durationSec)),
+              bestFloor: Math.max(prev.bestFloor, summary.floor),
+              bestLevel: Math.max(prev.bestLevel, summary.level),
+              records: [record, ...prev.records]
+                .sort((a, b) => b.floor - a.floor || b.level - a.level)
+                .slice(0, 20),
+              competitive: {
+                highestCombo: Math.max(prevComp.highestCombo, runMaxCombo),
+                totalGoldEarned: Math.min(500_000_000, prevComp.totalGoldEarned + runGoldEarned),
+                highestSingleHit: Math.max(prevComp.highestSingleHit, runHighestHit),
+                noDamageFloor10: prevComp.noDamageFloor10 || runNoDamageFloor10,
+                classBestFloors: nextClassBest,
+                unlockedTitles: [...prevComp.unlockedTitles],
+              },
+            };
+            draft.competitive = {
+              ...draft.competitive!,
+              unlockedTitles: evaluateMilestoneCompetitiveTitles(draft),
+            };
+            updatedSaveForRanking = draft;
+            return draft;
+          },
           'immediate'
         );
 
         tryTriggerWhisper('first_death', 350);
 
-        // Append immutable expedition entry for authenticated players
+        // Append immutable expedition entry & submit server-validated ranking update for authenticated legitimate runs
         const user = firebaseUserRef.current;
-        if (user && user.emailVerified && profileRef.current) {
+        const prof = profileRef.current;
+        if (user && user.emailVerified && prof) {
           void recordCloudRun(user.uid, record).catch(() => {});
+
+          if (!runIsTestMode && prof.publicProfile) {
+            void submitValidatedRankingUpdate({
+              profile: prof,
+              save: updatedSaveForRanking,
+              kind: 'run_end',
+              runId,
+              classId: summary.classId,
+              floor: summary.floor,
+              level: summary.level,
+              kills: summary.kills,
+              bossesKilled: summary.bossesKilled,
+              maxCombo: runMaxCombo,
+              goldEarned: runGoldEarned,
+              highestSingleHit: runHighestHit,
+              durationSec: summary.durationSec,
+              damageTakenTotal: runDamageTaken,
+              noDamageFloor10: runNoDamageFloor10,
+              isTestMode: runIsTestMode,
+            })
+              .then((outcome) => {
+                if (outcome.newlyUnlockedTitles.length > 0) {
+                  updateSave((prev) => {
+                    const c = prev.competitive ?? createDefaultCompetitiveStats();
+                    const merged = Array.from(
+                      new Set([...c.unlockedTitles, ...outcome.newlyUnlockedTitles])
+                    ).slice(0, 32);
+                    return {
+                      ...prev,
+                      competitive: { ...c, unlockedTitles: merged },
+                    };
+                  }, 'debounced');
+                  const firstTitleLabel = getTitleLabel(outcome.newlyUnlockedTitles[0]);
+                  showRecordBanner(
+                    {
+                      title: 'Novo Título Competitivo!',
+                      detail: `“${firstTitleLabel}” desbloqueado no seu Perfil.`,
+                      accent: 'gold',
+                    },
+                    5200
+                  );
+                } else if (outcome.banners.length > 0) {
+                  showRecordBanner(outcome.banners[0], 5000);
+                }
+              })
+              .catch(() => {});
+          }
         }
       },
     });
@@ -989,12 +1113,13 @@ export default function App() {
     enqueueLootToast,
     showLootHint,
     showNarrativeOverlay,
+    showRecordBanner,
     tryTriggerWhisper,
     updateSave,
   ]);
 
   const launchRunNow = useCallback(
-    (overrideClass?: ClassId) => {
+    (overrideClass?: ClassId, isTestMode = false) => {
       const cls = overrideClass ?? saveRef.current.selectedClass;
       if (overrideClass && overrideClass !== saveRef.current.selectedClass) {
         updateSave((prev) => ({ ...prev, selectedClass: overrideClass }), 'debounced');
@@ -1008,14 +1133,15 @@ export default function App() {
       setActiveEvent(null);
       setRunSummary(null);
       dismissNarrativeOverlay();
+      dismissRecordBanner();
       setChapterTransition(null);
       clearLootNotifications();
       lootDiscoveryRef.current = loadLootDiscoveryState();
       document.body.dataset.state = 'playing';
       setGameState('playing');
-      phaserBridge.getController()?.startNewRun(cls, saveRef.current);
+      phaserBridge.getController()?.startNewRun(cls, saveRef.current, { isTestMode });
     },
-    [clearLootNotifications, dismissNarrativeOverlay, updateSave]
+    [clearLootNotifications, dismissNarrativeOverlay, dismissRecordBanner, updateSave]
   );
 
   const startRun = useCallback(
@@ -1029,7 +1155,7 @@ export default function App() {
         setActiveCinematic('intro');
         return;
       }
-      launchRunNow(overrideClass);
+      launchRunNow(overrideClass, isAutostart);
     },
     [launchRunNow]
   );
@@ -1256,8 +1382,36 @@ export default function App() {
     if (next) {
       audioEngine.playLevelUp('mythic');
       updateSave(() => next, 'immediate');
+      const user = firebaseUserRef.current;
+      const prof = profileRef.current;
+      if (user && user.emailVerified && prof && prof.publicProfile) {
+        void submitValidatedRankingUpdate({
+          profile: prof,
+          save: next,
+          kind: 'ascension',
+          runId: `asc_${next.ascensionLevel}_${Date.now().toString(36)}`,
+          classId: next.selectedClass,
+          floor: next.bestFloor,
+          level: next.bestLevel,
+          kills: 0,
+          bossesKilled: 0,
+          maxCombo: 0,
+          goldEarned: 0,
+          highestSingleHit: 0,
+          durationSec: 0,
+          damageTakenTotal: 0,
+          noDamageFloor10: false,
+          isTestMode: false,
+        })
+          .then((outcome) => {
+            if (outcome.banners.length > 0) {
+              showRecordBanner(outcome.banners[0], 5000);
+            }
+          })
+          .catch(() => {});
+      }
     }
-  }, [updateSave]);
+  }, [showRecordBanner, updateSave]);
 
   const handleClaimAchievement = useCallback(
     (achievementId: string) => {
@@ -1372,6 +1526,7 @@ export default function App() {
           onOpenClassSelect={() => setActiveModal('classSelect')}
           onOpenSanctuary={() => setActiveModal('sanctuary')}
           onOpenCodex={() => setActiveModal('codex')}
+          onOpenRankings={() => setActiveModal('rankings')}
           onOpenArchive={() => setActiveModal('archive')}
           onOpenProfile={() => setActiveModal('profile')}
           onOpenAuth={() => openAuthModal('login')}
@@ -1496,6 +1651,17 @@ export default function App() {
         />
       )}
 
+      {/* Hall dos Ascendentes (Global Rankings & Public Player Profiles) */}
+      {activeModal === 'rankings' && (
+        <HallOfAscendantsModal
+          save={save}
+          profile={profile}
+          onOpenAuth={() => openAuthModal('login')}
+          onOpenProfile={() => setActiveModal('profile')}
+          onClose={() => setActiveModal(null)}
+        />
+      )}
+
       {/* Level-Up 3-Choice Modal */}
       {activeModal === 'levelUp' && levelUpOffer && (
         <LevelUpModal
@@ -1570,6 +1736,9 @@ export default function App() {
           }}
         />
       )}
+
+      {/* Non-intrusive Personal Record & Global Rank-Up Banner */}
+      <RecordBannerToast banner={recordBanner} onDismiss={dismissRecordBanner} />
 
       {/* Interactive Dark-Fantasy Cinematics (Intro & Floor 100 Ascension) */}
       {activeCinematic && (

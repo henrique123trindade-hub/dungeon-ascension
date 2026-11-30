@@ -7,6 +7,7 @@ import {
   ClassIcon,
   CrystalIcon,
   DungeonTitleCrest,
+  HallOfAscendantsIcon,
   PlayIcon,
   ProfileIcon,
   RedeemIcon,
@@ -25,6 +26,7 @@ interface TitleScreenProps {
   onOpenClassSelect: () => void;
   onOpenSanctuary: () => void;
   onOpenCodex: () => void;
+  onOpenRankings: () => void;
   onOpenArchive: () => void;
   onOpenProfile: () => void;
   onOpenAuth: () => void;
@@ -41,6 +43,7 @@ export function TitleScreen({
   onOpenClassSelect,
   onOpenSanctuary,
   onOpenCodex,
+  onOpenRankings,
   onOpenArchive,
   onOpenProfile,
   onOpenAuth,
@@ -208,29 +211,42 @@ export function TitleScreen({
             </div>
 
             <RpgButton
-              variant="secondary"
-              size="md"
-              fullWidth
-              data-testid="menu-archive-btn"
-              onClick={onOpenArchive}
-              icon={<StoryIcon className="w-4 h-4" />}
-            >
-              <span className="inline-flex items-center gap-2">
-                <span>Arquivo da Ascensão</span>
-                <span className="font-mono-num text-[11px] text-[#d8b4fe]">· {loreStats.percent}%</span>
-              </span>
-            </RpgButton>
-
-            <RpgButton
               variant="gold"
               size="md"
               fullWidth
-              data-testid="menu-redeem-code"
-              onClick={onOpenRedeemCode}
-              icon={<RedeemIcon className="w-4 h-4" />}
+              data-testid="menu-rankings-btn"
+              onClick={onOpenRankings}
+              icon={<HallOfAscendantsIcon className="w-4 h-4" />}
             >
-              Resgatar Código
+              Hall dos Ascendentes
             </RpgButton>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <RpgButton
+                variant="secondary"
+                size="md"
+                fullWidth
+                data-testid="menu-archive-btn"
+                onClick={onOpenArchive}
+                icon={<StoryIcon className="w-4 h-4" />}
+              >
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <span>Arquivo</span>
+                  <span className="font-mono-num text-[11px] text-[#d8b4fe]">· {loreStats.percent}%</span>
+                </span>
+              </RpgButton>
+
+              <RpgButton
+                variant="secondary"
+                size="md"
+                fullWidth
+                data-testid="menu-redeem-code"
+                onClick={onOpenRedeemCode}
+                icon={<RedeemIcon className="w-4 h-4" />}
+              >
+                Códigos
+              </RpgButton>
+            </div>
           </div>
         </div>
       </div>

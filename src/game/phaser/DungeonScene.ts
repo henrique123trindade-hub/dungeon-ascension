@@ -270,6 +270,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     masterVolume: 0.7,
     sfxVolume: 0.85,
     muted: false,
+    ambientMuted: false,
     graphicsQuality: 'high',
     screenShake: true,
     damageNumbers: true,
@@ -411,6 +412,18 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
   private lastDamagedAt = 0;
   private comboHits = 0;
   private comboTimer = 0;
+  private runMaxCombo = 0;
+  private runHighestSingleHit = 0;
+  private runGoldEarned = 0;
+  private runDamageTaken = 0;
+  private runNoDamageFloor10 = false;
+  private runIsTestMode = false;
+  private savedBestCombo = 0;
+  private savedBestSingleHit = 0;
+  private announcedFloorRecord = false;
+  private announcedComboRecordAt = 0;
+  private announcedHitRecordAt = 0;
+  private announcedUntouchable = false;
   private footstepTimer = 0;
 
   // Juice, Timing & Input
@@ -750,7 +763,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     return this.lastHudSnapshot;
   }
 
-  public startNewRun(classId: ClassId, save: SaveData) {
+  public startNewRun(classId: ClassId, save: SaveData, options?: { isTestMode?: boolean }) {
     this.stopRun();
 
     this.classId = classId;
@@ -760,6 +773,12 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.permanentUpgrades = { ...save.permanentUpgrades };
     this.ascensionLevel = save.ascensionLevel;
     this.bestFloorRecord = save.bestFloor;
+    this.savedBestCombo = save.competitive?.highestCombo ?? 0;
+    this.savedBestSingleHit = save.competitive?.highestSingleHit ?? 0;
+    this.announcedFloorRecord = false;
+    this.announcedComboRecordAt = 0;
+    this.announcedHitRecordAt = 0;
+    this.announcedUntouchable = Boolean(save.competitive?.noDamageFloor10);
     this.applySettings(save.settings);
 
     this.level = 1;
@@ -771,6 +790,12 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.kills = 0;
     this.bossesKilled = 0;
     this.elapsedSec = 0;
+    this.runMaxCombo = 0;
+    this.runHighestSingleHit = 0;
+    this.runGoldEarned = 0;
+    this.runDamageTaken = 0;
+    this.runNoDamageFloor10 = false;
+    this.runIsTestMode = Boolean(options?.isTestMode);
     this.mods = createEmptyModifiers();
     this.skills = {};
     this.activeSlotSkills = [null, null, null, null];
@@ -4229,6 +4254,40 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     e.hp -= res.damage;
     this.comboHits += 1;
     this.comboTimer = COMBO_WINDOW_SEC;
+    if (this.comboHits > this.runMaxCombo) {
+      this.runMaxCombo = this.comboHits;
+      if (
+        this.savedBestCombo > 0 &&
+        this.runMaxCombo > this.savedBestCombo &&
+        this.runMaxCombo >= 15 &&
+        Date.now() - this.announcedComboRecordAt > 12_000
+      ) {
+        this.savedBestCombo = this.runMaxCombo;
+        this.announcedComboRecordAt = Date.now();
+        phaserBridge.emitRecordMilestone({
+          title: 'Novo Recorde Pessoal!',
+          detail: `Combo Supremo atingiu ${this.runMaxCombo.toLocaleString('pt-BR')} golpes.`,
+          accent: 'gold',
+        });
+      }
+    }
+    const roundedHit = Math.round(res.damage);
+    if (roundedHit > this.runHighestSingleHit) {
+      this.runHighestSingleHit = roundedHit;
+      if (
+        this.savedBestSingleHit > 0 &&
+        roundedHit > Math.round(this.savedBestSingleHit * 1.15) &&
+        Date.now() - this.announcedHitRecordAt > 12_000
+      ) {
+        this.savedBestSingleHit = roundedHit;
+        this.announcedHitRecordAt = Date.now();
+        phaserBridge.emitRecordMilestone({
+          title: 'Dano Devastador!',
+          detail: `Novo golpe recorde: ${roundedHit.toLocaleString('pt-BR')} de dano.`,
+          accent: 'crimson',
+        });
+      }
+    }
     e.flashTimer = res.isCrit ? 0.09 : 0.068;
     // Crisp pure white / incandescent gold solid silhouette flash (Hades / Dead Cells impact read)
     e.sprite.setTint(res.isCrit ? 0xfef08a : 0xffffff).setTintMode(Phaser.TintModes.FILL);
@@ -4524,6 +4583,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
 
     if (remaining > 0) {
       this.hp = Math.max(0, this.hp - remaining);
+      this.runDamageTaken += remaining;
       this.spawnDamageText(this.player.x, this.player.y - 30, `-${remaining}`, '#f43f5e', true);
     }
 
@@ -4624,6 +4684,12 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       durationSec: Math.round(this.elapsedSec),
       crystalsEarned: this.crystalsRun,
       goldCollected: this.gold,
+      goldEarned: this.runGoldEarned,
+      maxCombo: this.runMaxCombo,
+      highestSingleHit: this.runHighestSingleHit,
+      damageTakenTotal: this.runDamageTaken,
+      noDamageFloor10: this.runNoDamageFloor10,
+      isTestMode: this.runIsTestMode,
       isNewFloorRecord: this.floor > this.bestFloorRecord,
       activeSynergies: [...this.activeSynergies],
       bossRemainingPct: activeBoss ? Math.max(1, Math.round((activeBoss.hp / activeBoss.maxHp) * 100)) : null,
@@ -4971,6 +5037,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     if (autoSell) {
       const gained = autoSellGold ?? Math.max(0, Math.round(item.sellValue));
       this.gold += gained;
+      this.runGoldEarned += gained;
       this.autoSoldCount += 1;
       this.autoSoldGold += gained;
       this.lastAutoSoldAt = Date.now();
@@ -5023,6 +5090,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         audioEngine.playPickup('gold');
         const g = Math.round(pk.value * this.computedStats.goldMultiplier);
         this.gold += g;
+        this.runGoldEarned += g;
         break;
       }
       case 'crystal': {
@@ -5152,11 +5220,13 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
 
   public debugGrantXp(amount: number) {
     if (!this.isActiveRun || this.isEndingRun) return;
+    this.runIsTestMode = true;
     this.grantXp(amount);
   }
 
   public debugJumpToFloor(floor: number) {
     if (!this.isActiveRun || this.isEndingRun) return;
+    this.runIsTestMode = true;
     const target = Math.max(1, Math.min(250, Math.floor(floor)));
     this.loadFloor(target);
     this.emitHudSnapshot(true);
@@ -5164,6 +5234,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
 
   public debugSpawnLoot(rarity: Rarity, offsetX = 96, offsetY = 0, slot?: EquipmentSlot) {
     if (!this.isActiveRun || this.isEndingRun || !this.player) return;
+    this.runIsTestMode = true;
     const generated = generateEquipmentItem({
       floor: Math.max(1, this.floor),
       luck: this.computedStats.luck,
@@ -5239,6 +5310,27 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       this.crystalsRun += clearCrystals;
       phaserBridge.emitQuickSave({ floor: this.floor, level: this.level, crystalsDelta: clearCrystals });
       this.pushNotice(`Andar ${this.floor} conquistado! Entre no Portal ao norte.`, 'emerald');
+
+      if (this.floor >= 10 && this.runDamageTaken === 0 && !this.runNoDamageFloor10) {
+        this.runNoDamageFloor10 = true;
+        if (!this.announcedUntouchable) {
+          this.announcedUntouchable = true;
+          phaserBridge.emitRecordMilestone({
+            title: 'Título Desbloqueado: O Intocável!',
+            detail: 'Andar 10 concluído sem sofrer dano.',
+            accent: 'emerald',
+          });
+        }
+      }
+
+      if (this.bestFloorRecord > 0 && this.floor > this.bestFloorRecord && !this.announcedFloorRecord) {
+        this.announcedFloorRecord = true;
+        phaserBridge.emitRecordMilestone({
+          title: 'Novo Recorde Pessoal!',
+          detail: `Você superou seu melhor registro no Andar ${this.floor}.`,
+          accent: 'gold',
+        });
+      }
     }
 
     if (this.portalOpen && this.portalSprite && !this.portalTransitionLock) {
@@ -5278,6 +5370,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       });
       const goldBonus = Math.round((45 + this.floor * 14) * this.computedStats.goldMultiplier);
       this.gold += goldBonus;
+      this.runGoldEarned += goldBonus;
       this.spawnPickup('gear', near.x, near.y + 20, 1, item);
       this.spawnPickup('crystal', near.x + 22, near.y + 10, 4 + Math.floor(this.floor / 4));
       audioEngine.playPickup('gear');
@@ -5582,6 +5675,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     }
     const [removed] = this.inventory.splice(idx, 1);
     this.gold += removed.sellValue;
+    this.runGoldEarned += removed.sellValue;
     audioEngine.playPickup('gold');
     this.emitHudSnapshot(true);
   }
@@ -5596,6 +5690,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     }
     this.inventory = remaining;
     this.gold += totalGold;
+    this.runGoldEarned += totalGold;
     audioEngine.playPickup('gold');
     this.emitHudSnapshot(true);
     return { count: sellable.length, gold: totalGold };

@@ -349,6 +349,33 @@ export function ProfileModal({
               />
             </div>
 
+            {/* Competitive Career Highlights */}
+            <div className="grid grid-cols-3 gap-2.5">
+              <RpgStatPlate
+                label="Combo Supremo"
+                value={
+                  (save.competitive?.highestCombo ?? 0) > 0
+                    ? `${(save.competitive?.highestCombo ?? 0).toLocaleString('pt-BR')} golpes`
+                    : '—'
+                }
+                accentColor="#facc15"
+              />
+              <RpgStatPlate
+                label="Maior Dano Único"
+                value={
+                  (save.competitive?.highestSingleHit ?? 0) > 0
+                    ? (save.competitive?.highestSingleHit ?? 0).toLocaleString('pt-BR')
+                    : '—'
+                }
+                accentColor="#fca5a5"
+              />
+              <RpgStatPlate
+                label="Fortuna Legítima"
+                value={`${(save.competitive?.totalGoldEarned ?? 0).toLocaleString('pt-BR')}g`}
+                accentColor="#fde68a"
+              />
+            </div>
+
             {/* Unlocked Secret Classes */}
             {save.unlockedSecretClasses.length > 0 && (
               <div className="pt-3 border-t border-[#c99a45]/20">
@@ -519,10 +546,22 @@ export function ProfileModal({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-display font-bold tracking-wide">
+                          <span
+                            className="text-xs font-display font-bold tracking-wide"
+                            style={
+                              unlocked && title.accentColor ? { color: title.accentColor } : undefined
+                            }
+                          >
                             {title.label}
                           </span>
-                          {!unlocked && <LockIcon className="w-3.5 h-3.5 shrink-0 opacity-75" />}
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {title.competitive && (
+                              <span className="text-[9px] font-display uppercase tracking-wider text-[#d4a64a]">
+                                Hall
+                              </span>
+                            )}
+                            {!unlocked && <LockIcon className="w-3.5 h-3.5 shrink-0 opacity-75" />}
+                          </div>
                         </div>
                         <div className="text-[11px] text-[#9a9083] mt-0.5">{title.requirement}</div>
                       </span>
@@ -562,7 +601,9 @@ export function ProfileModal({
                 >
                   <div>
                     <div className="text-xs font-medium text-[#e6dfd2]">Perfil Público</div>
-                    <div className="text-[11px] text-[#9a9083]">Visível para rankings futuros</div>
+                    <div className="text-[11px] text-[#9a9083]">
+                      Visível no Hall dos Ascendentes
+                    </div>
                   </div>
                   <RpgButton
                     variant={editPublic ? 'arcane' : 'ghost'}

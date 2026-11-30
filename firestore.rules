@@ -91,6 +91,72 @@ service cloud.firestore {
         && n.infiniteAscensionUnlocked is bool;
     }
 
+    function isValidCompetitiveStats(c) {
+      return c is map
+        && c.size() == 6
+        && c.keys().hasOnly([
+          'highestCombo', 'totalGoldEarned', 'highestSingleHit',
+          'noDamageFloor10', 'classBestFloors', 'unlockedTitles'
+        ])
+        && c.highestCombo is number && c.highestCombo >= 0 && c.highestCombo <= 100000
+        && c.totalGoldEarned is number && c.totalGoldEarned >= 0 && c.totalGoldEarned <= 500000000
+        && c.highestSingleHit is number && c.highestSingleHit >= 0 && c.highestSingleHit <= 50000000
+        && c.noDamageFloor10 is bool
+        && c.classBestFloors is map && c.classBestFloors.size() <= 10
+        && c.unlockedTitles is list && c.unlockedTitles.size() <= 32;
+    }
+
+    function isValidBoardId(boardId) {
+      return boardId is string
+        && boardId.size() >= 10
+        && boardId.size() <= 80
+        && boardId.matches('^[a-z0-9_\\-]+__[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRankingCategory(cat) {
+      return cat in [
+        'highest_floor', 'total_kills', 'boss_kills', 'highest_level',
+        'highest_combo', 'total_gold', 'ascensions', 'highest_hit', 'class_master'
+      ];
+    }
+
+    function maxScoreForCategory(cat) {
+      return cat == 'total_gold' ? 500000000
+        : cat == 'total_kills' ? 100000000
+        : cat == 'highest_hit' ? 50000000
+        : cat == 'boss_kills' ? 10000000
+        : cat == 'highest_combo' ? 100000
+        : cat == 'highest_level' ? 9999
+        : 1000;
+    }
+
+    function isValidLeaderboardEntry(data, uid, boardId) {
+      return data.size() == 13
+        && data.keys().hasOnly([
+          'uid', 'username', 'avatarId', 'equippedTitle', 'classId',
+          'score', 'category', 'periodKey', 'boardId', 'lastRunId',
+          'isLegitimate', 'validationToken', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && isValidUsernameDisplay(data.username)
+        && isValidAvatarId(data.avatarId)
+        && data.equippedTitle is string && data.equippedTitle.size() >= 1 && data.equippedTitle.size() <= 48 && data.equippedTitle.matches('^[a-z0-9_]+$')
+        && isValidClassId(data.classId)
+        && isValidRankingCategory(data.category)
+        && data.periodKey is string && data.periodKey.size() >= 8 && data.periodKey.size() <= 24 && data.periodKey.matches('^(all_time|weekly_[0-9]{4}-W[0-9]{2}|monthly_[0-9]{4}-[0-9]{2})$')
+        && data.boardId == boardId
+        && (
+          (data.category == 'class_master' && boardId == ('class_master_' + data.classId + '__' + data.periodKey))
+          || (data.category != 'class_master' && boardId == (data.category + '__' + data.periodKey))
+        )
+        && data.lastRunId is string && data.lastRunId.size() >= 3 && data.lastRunId.size() <= 64 && data.lastRunId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.isLegitimate == true
+        && data.validationToken is string && data.validationToken.size() >= 16 && data.validationToken.size() <= 96 && data.validationToken.matches('^[a-f0-9]+$')
+        && data.score is number && data.score >= 1 && data.score <= maxScoreForCategory(data.category)
+        && data.updatedAt == request.time;
+    }
+
     function isValidPermanentUpgrades(u) {
       return u is map
         && u.size() == 7
@@ -110,7 +176,7 @@ service cloud.firestore {
       return s is map
         && s.size() >= 12
         && s.keys().hasOnly([
-          'masterVolume', 'sfxVolume', 'muted', 'graphicsQuality',
+          'masterVolume', 'sfxVolume', 'muted', 'ambientMuted', 'graphicsQuality',
           'screenShake', 'damageNumbers', 'mobileControls',
           'autoAttack', 'showAttackRange', 'defaultCastMode',
           'dashCastMode', 'skillCastModes', 'skipRepeatedTransitions',
@@ -119,6 +185,7 @@ service cloud.firestore {
         && s.masterVolume is number && s.masterVolume >= 0 && s.masterVolume <= 1
         && s.sfxVolume is number && s.sfxVolume >= 0 && s.sfxVolume <= 1
         && s.muted is bool
+        && (!('ambientMuted' in s) || s.ambientMuted is bool)
         && s.graphicsQuality in ['low', 'medium', 'high']
         && s.screenShake is bool
         && s.damageNumbers is bool
@@ -164,7 +231,13 @@ service cloud.firestore {
         'ascensionLevel', 'achievementsCount', 'createdAt', 'updatedAt', 'lastLoginAt'
       ];
       return data.keys().hasAll(req)
-        && data.keys().hasOnly(req)
+        && data.keys().hasOnly([
+          'uid', 'username', 'usernameLower', 'avatarId', 'equippedTitle',
+          'favoriteClass', 'publicProfile', 'bestFloor', 'bestLevel',
+          'totalKills', 'totalBossKills', 'totalRuns', 'totalPlayTimeSec',
+          'ascensionLevel', 'achievementsCount', 'competitive',
+          'createdAt', 'updatedAt', 'lastLoginAt'
+        ])
         && data.uid == uid
         && data.uid == request.auth.uid
         && isValidUsernameDisplay(data.username)
@@ -182,6 +255,7 @@ service cloud.firestore {
         && isValidInt(data.totalPlayTimeSec, 0, 1000000000)
         && isValidInt(data.ascensionLevel, 0, 1000)
         && isValidInt(data.achievementsCount, 0, 100)
+        && (!('competitive' in data) || isValidCompetitiveStats(data.competitive))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp
         && data.lastLoginAt is timestamp;
@@ -212,9 +286,9 @@ service cloud.firestore {
           'bestLevel', 'totalKills', 'totalBossKills', 'totalRuns', 'totalPlayTimeSec',
           'bestiaryKills', 'discoveredSynergies', 'unlockedAchievements',
           'claimedAchievements', 'redeemedCodes', 'unlockedSecretClasses',
-          'records', 'settings', 'narrative', 'updatedAt'
+          'records', 'settings', 'narrative', 'competitive', 'updatedAt'
         ])
-        && data.size() == ('narrative' in data ? 24 : 23)
+        && data.size() == (23 + ('narrative' in data ? 1 : 0) + ('competitive' in data ? 1 : 0))
         && data.uid == uid
         && data.uid == request.auth.uid
         && data.saveVersion is number && data.saveVersion >= 1 && data.saveVersion <= 10000000
@@ -239,6 +313,7 @@ service cloud.firestore {
         && data.records is list && data.records.size() <= 20
         && isValidSettings(data.settings)
         && (!('narrative' in data) || isValidNarrativeProgress(data.narrative))
+        && (!('competitive' in data) || isValidCompetitiveStats(data.competitive))
         && data.updatedAt is timestamp;
     }
 
@@ -329,7 +404,7 @@ service cloud.firestore {
     // Public Player Profile (No PII) + Private & Ledger Subcollections
     match /players/{uid} {
       allow get: if isValidId(uid) && (
-        isOwner(uid) || (isSignedIn() && existing().publicProfile == true)
+        isOwner(uid) || (resource != null && existing().publicProfile == true)
       );
       allow list: if false;
 
@@ -366,10 +441,10 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'bestFloor', 'bestLevel', 'totalKills', 'totalBossKills',
               'totalRuns', 'totalPlayTimeSec', 'ascensionLevel',
-              'achievementsCount', 'favoriteClass', 'updatedAt', 'lastLoginAt'
+              'achievementsCount', 'favoriteClass', 'competitive', 'updatedAt', 'lastLoginAt'
             ])
             && (incoming().lastLoginAt == existing().lastLoginAt || incoming().lastLoginAt == request.time)
-            && (!('bestFloor' in existing()) || !(existing().bestFloor is int || existing().bestFloor is float) || incoming().bestFloor >= existing().bestFloor)
+            && (!('bestFloor' in existing()) || !(existing().bestFloor is number) || incoming().bestFloor >= existing().bestFloor)
             && isValidProfileCareerCounters(incoming(), existing())
           )
           ||
@@ -478,6 +553,29 @@ service cloud.firestore {
 
         allow update, delete: if false;
       }
+    }
+
+    // Global Leaderboards (Hall dos Ascendentes — Zero PII, Single-Field Indexed per Board)
+    match /leaderboards/{boardId}/entries/{uid} {
+      allow read: if isValidBoardId(boardId);
+
+      allow create: if isVerifiedOwner(uid)
+        && isValidId(uid)
+        && isValidBoardId(boardId)
+        && isValidLeaderboardEntry(incoming(), uid, boardId)
+        && exists(/databases/$(database)/documents/players/$(uid));
+
+      allow update: if isVerifiedOwner(uid)
+        && isValidId(uid)
+        && isValidBoardId(boardId)
+        && isValidLeaderboardEntry(incoming(), uid, boardId)
+        && incoming().uid == existing().uid
+        && incoming().boardId == existing().boardId
+        && incoming().category == existing().category
+        && incoming().periodKey == existing().periodKey
+        && incoming().score >= existing().score;
+
+      allow delete: if false;
     }
   }
 }

@@ -692,6 +692,125 @@ body[data-reticle='true'] [data-testid='phaser-canvas-container'] canvas {
   animation: inventoryAlertPulse 2.4s ease-in-out infinite;
 }
 
+/* ==========================================================================
+   HALL DOS ASCENDENTES — TOP 3 PRESTIGE AVATAR AURA & PARTICLES
+   (Compositor-only transform + opacity animations for 60fps performance)
+   ========================================================================== */
+
+@keyframes podiumAuraBreath {
+  0%,
+  100% {
+    opacity: 0.62;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.09);
+  }
+}
+
+@keyframes podiumOrbitSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes podiumOrbitSpinReverse {
+  0% {
+    transform: rotate(360deg);
+  }
+  100% {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes podiumParticleRise {
+  0% {
+    opacity: 0;
+    transform: translate3d(var(--p-x0, 0px), var(--p-y0, 8px), 0) scale(0.35);
+  }
+  20% {
+    opacity: var(--p-peak, 0.95);
+    transform: translate3d(var(--p-x1, 2px), var(--p-y1, -4px), 0) scale(1);
+  }
+  75% {
+    opacity: calc(var(--p-peak, 0.95) * 0.72);
+    transform: translate3d(var(--p-x2, -2px), var(--p-y2, -20px), 0) scale(0.75);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--p-x3, 1px), var(--p-y3, -30px), 0) scale(0.2);
+  }
+}
+
+@keyframes podiumParticleOrbit {
+  0% {
+    opacity: 0;
+    transform: rotate(var(--p-start, 0deg)) translateX(var(--p-radius, 24px)) scale(0.4);
+  }
+  25% {
+    opacity: var(--p-peak, 0.92);
+    transform: rotate(calc(var(--p-start, 0deg) + 48deg)) translateX(calc(var(--p-radius, 24px) + 2px)) scale(1);
+  }
+  75% {
+    opacity: calc(var(--p-peak, 0.92) * 0.75);
+    transform: rotate(calc(var(--p-start, 0deg) + 132deg)) translateX(var(--p-radius, 24px)) scale(0.75);
+  }
+  100% {
+    opacity: 0;
+    transform: rotate(calc(var(--p-start, 0deg) + 180deg)) translateX(calc(var(--p-radius, 24px) - 2px)) scale(0.3);
+  }
+}
+
+@keyframes podiumGlintSweep {
+  0%,
+  72%,
+  100% {
+    opacity: 0;
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  84% {
+    opacity: 0.72;
+  }
+  94% {
+    opacity: 0;
+    transform: translateX(160%) skewX(-22deg);
+  }
+}
+
+.podium-aura-breath {
+  animation: podiumAuraBreath var(--aura-duration, 3.2s) ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.podium-orbit-cw {
+  animation: podiumOrbitSpin var(--orbit-duration, 16s) linear infinite;
+  will-change: transform;
+}
+
+.podium-orbit-ccw {
+  animation: podiumOrbitSpinReverse var(--orbit-duration, 20s) linear infinite;
+  will-change: transform;
+}
+
+.podium-particle-rise {
+  animation: podiumParticleRise var(--p-dur, 2.8s) cubic-bezier(0.22, 0.61, 0.36, 1) var(--p-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+.podium-particle-orbit {
+  animation: podiumParticleOrbit var(--p-dur, 3.6s) ease-in-out var(--p-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+.podium-glint-sweep {
+  animation: podiumGlintSweep 4.8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-rarity-burst,
   .animate-modal-enter,
@@ -707,8 +826,19 @@ body[data-reticle='true'] [data-testid='phaser-canvas-container'] canvas {
   .animate-secret-stripe-sweep,
   .animate-secret-ring,
   .animate-loot-toast-in,
-  .animate-inventory-alert {
+  .animate-inventory-alert,
+  .podium-aura-breath,
+  .podium-orbit-cw,
+  .podium-orbit-ccw,
+  .podium-particle-rise,
+  .podium-particle-orbit,
+  .podium-glint-sweep {
     animation: none;
+  }
+  .podium-particle-rise,
+  .podium-particle-orbit,
+  .podium-glint-sweep {
+    opacity: 0;
   }
   .rpg-btn-shell {
     transition: none;

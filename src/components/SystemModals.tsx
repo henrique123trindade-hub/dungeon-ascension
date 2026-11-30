@@ -251,41 +251,66 @@ export function SettingsModal({
       onClose={onClose}
     >
       <div className="flex-1 overflow-y-auto custom-scroll p-5 sm:p-6 space-y-4 text-sm">
-        <div>
-          <div className="flex justify-between text-xs text-[#cfc3b0] mb-1.5">
-            <label htmlFor="vol-master">Volume Geral</label>
-            <span className="font-mono-num text-[#f7de9c]">{Math.round(settings.masterVolume * 100)}%</span>
+        {/* Audio Controls */}
+        <div className="space-y-3">
+          <RpgSectionLabel>Áudio</RpgSectionLabel>
+
+          <div>
+            <div className="flex justify-between text-xs text-[#cfc3b0] mb-1.5">
+              <label htmlFor="vol-master">Volume Geral</label>
+              <span className="font-mono-num text-[#f7de9c]">{Math.round(settings.masterVolume * 100)}%</span>
+            </div>
+            <input
+              id="vol-master"
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={settings.masterVolume}
+              onChange={(e) => onUpdate({ ...settings, masterVolume: Number(e.target.value) })}
+              className="w-full accent-[#d4a64a]"
+            />
           </div>
-          <input
-            id="vol-master"
-            type="range"
-            min={0}
-            max={1}
-            step={0.05}
-            value={settings.masterVolume}
-            onChange={(e) => onUpdate({ ...settings, masterVolume: Number(e.target.value) })}
-            className="w-full accent-[#d4a64a]"
+
+          <div>
+            <div className="flex justify-between text-xs text-[#cfc3b0] mb-1.5">
+              <label htmlFor="vol-sfx">Efeitos Sonoros</label>
+              <span className="font-mono-num text-[#f7de9c]">{Math.round(settings.sfxVolume * 100)}%</span>
+            </div>
+            <input
+              id="vol-sfx"
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={settings.sfxVolume}
+              onChange={(e) => onUpdate({ ...settings, sfxVolume: Number(e.target.value) })}
+              className="w-full accent-[#d4a64a]"
+            />
+          </div>
+
+          <ToggleRow
+            label="Música e Ruídos de Fundo da Masmorra"
+            description="Trilha e ambiência contínua da masmorra (independente dos efeitos sonoros de combate)."
+            checked={!settings.ambientMuted}
+            activeLabel="Ativo"
+            inactiveLabel="Silenciado"
+            testId="settings-toggle-ambient-muted"
+            onChange={(enabled) => onUpdate({ ...settings, ambientMuted: !enabled })}
+          />
+
+          <ToggleRow
+            label="Áudio Geral do Jogo"
+            description="Controla todo o som do jogo, incluindo efeitos e música de fundo (atalho M)."
+            checked={!settings.muted}
+            activeLabel="Ativo"
+            inactiveLabel="Silenciado"
+            testId="settings-toggle-muted"
+            onChange={(enabled) => onUpdate({ ...settings, muted: !enabled })}
           />
         </div>
 
-        <div>
-          <div className="flex justify-between text-xs text-[#cfc3b0] mb-1.5">
-            <label htmlFor="vol-sfx">Efeitos Sonoros</label>
-            <span className="font-mono-num text-[#f7de9c]">{Math.round(settings.sfxVolume * 100)}%</span>
-          </div>
-          <input
-            id="vol-sfx"
-            type="range"
-            min={0}
-            max={1}
-            step={0.05}
-            value={settings.sfxVolume}
-            onChange={(e) => onUpdate({ ...settings, sfxVolume: Number(e.target.value) })}
-            className="w-full accent-[#d4a64a]"
-          />
-        </div>
-
-        <div className="flex items-center justify-between py-2 border-t border-[#c99a45]/20">
+        <div className="flex items-center justify-between pt-3 pb-2 border-t border-[#c99a45]/20">
           <span className="text-[#e0d6c4]">Qualidade Gráfica</span>
           <div className="flex gap-1.5">
             {(['low', 'medium', 'high'] as const).map((q) => (
@@ -319,11 +344,6 @@ export function SettingsModal({
           </div>
         </div>
 
-        <ToggleRow
-          label="Silenciar Áudio"
-          checked={settings.muted}
-          onChange={(v) => onUpdate({ ...settings, muted: v })}
-        />
         <ToggleRow
           label="Tremor de Câmera em Impactos"
           checked={settings.screenShake}
@@ -536,25 +556,40 @@ export function SettingsModal({
 
 function ToggleRow({
   label,
+  description,
   checked,
+  activeLabel = 'Ativo',
+  inactiveLabel = 'Inativo',
+  testId,
   onChange,
 }: {
   label: string;
+  description?: string;
   checked: boolean;
+  activeLabel?: string;
+  inactiveLabel?: string;
+  testId?: string;
   onChange: (next: boolean) => void;
 }) {
   return (
-    <div className="flex items-center justify-between py-1">
-      <span className="text-[#e0d6c4]">{label}</span>
+    <div className="flex items-center justify-between gap-3 py-1">
+      <div className="min-w-0">
+        <div className="text-[#e0d6c4]">{label}</div>
+        {description && (
+          <div className="text-[11px] text-[#9a9083] leading-snug mt-0.5">{description}</div>
+        )}
+      </div>
       <RpgButton
         size="sm"
         variant={checked ? 'arcane' : 'ghost'}
         active={checked}
         role="switch"
         aria-checked={checked}
+        data-testid={testId}
+        className="shrink-0"
         onClick={() => onChange(!checked)}
       >
-        {checked ? 'Ativo' : 'Inativo'}
+        {checked ? activeLabel : inactiveLabel}
       </RpgButton>
     </div>
   );
