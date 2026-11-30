@@ -33,6 +33,14 @@ import {
   stackSpecialMultiplier,
   xpForLevel,
 } from '../systems/balance';
+import {
+  decideGroundPickupAction,
+  INVENTORY_FULL_WARNING_MESSAGE,
+  InventoryFullWarningThrottler,
+  MAX_INVENTORY_SIZE,
+  normalizeLootFilterMode,
+  partitionInferiorInventoryItems,
+} from '../systems/equipmentManager';
 import { getLootVisualProfile } from '../systems/lootDiscovery';
 import { computeLootPulseState, getLootGlowProfile } from '../systems/lootGlowConfig';
 import { LootGlowDebugStats, LootParticleGlowSystem } from './LootParticleGlowSystem';
@@ -293,6 +301,10 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
   private equipped: Partial<Record<EquipmentSlot, EquipmentItem>> = {};
   private inventory: EquipmentItem[] = [];
   private playerEquippedInRun = false;
+  private autoSoldCount = 0;
+  private autoSoldGold = 0;
+  private lastAutoSoldAt = 0;
+  private inventoryFullThrottler = new InventoryFullWarningThrottler(4500, 9500);
   private computedStats!: ComputedPlayerStats;
 
   // Buffs & Floor state
@@ -767,6 +779,10 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.equipped = {};
     this.inventory = [];
     this.playerEquippedInRun = false;
+    this.autoSoldCount = 0;
+    this.autoSoldGold = 0;
+    this.lastAutoSoldAt = 0;
+    this.inventoryFullThrottler.reset();
     this.levelUpPendingQueue = 0;
     this.postModalClickSuppressTimer = 0;
     this.furyTimer = 0;
@@ -4826,9 +4842,18 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         pk.spawnAge = age;
         const profile = getLootVisualProfile(pk.gearItem.rarity);
         const glowProfile = getLootGlowProfile(pk.gearItem.rarity);
+        const lootFilterMode = normalizeLootFilterMode(this.settings.lootFilterMode);
+        const pickupDecision = decideGroundPickupAction({
+          item: pk.gearItem,
+          equipped: this.equipped,
+          inventoryCount: this.inventory.length,
+          lootFilterMode,
+        });
+        const canAttract =
+          pickupDecision.action === 'collect' || pickupDecision.action === 'auto_sell';
 
-        // Gentle pull only once the item settles and the player walks right up to it
-        if (age >= gearSettleGraceSec && d < gearPullRange) {
+        // Gentle pull only once the item settles and can actually be collected or auto-sold
+        if (canAttract && age >= gearSettleGraceSec && d < gearPullRange) {
           const ang = Phaser.Math.Angle.Between(pk.x, pk.y, this.player.x, this.player.y);
           const speed = 270 + (gearPullRange - d) * 3.0;
           pk.x += Math.cos(ang) * speed * dt;
@@ -4884,9 +4909,21 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         }
 
         if (age >= gearSettleGraceSec && d < 28) {
-          this.collectPickup(pk);
-          this.destroyPickupVisuals(pk);
-          this.pickups.splice(i, 1);
+          if (pickupDecision.action === 'collect') {
+            this.collectGearItem(pk, false);
+            this.destroyPickupVisuals(pk);
+            this.pickups.splice(i, 1);
+          } else if (pickupDecision.action === 'auto_sell') {
+            this.collectGearItem(pk, true, pickupDecision.goldGained);
+            this.destroyPickupVisuals(pk);
+            this.pickups.splice(i, 1);
+          } else if (pickupDecision.action === 'leave_inventory_full') {
+            if (this.inventoryFullThrottler.shouldWarn(pk.gearItem.id, performance.now())) {
+              this.pushNotice(INVENTORY_FULL_WARNING_MESSAGE, 'crimson');
+              this.emitHudSnapshot(true);
+            }
+          }
+          // For 'ignore_filtered' and 'leave_inventory_full', keep the item intact on the ground
         }
         continue;
       }
@@ -4927,6 +4964,54 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     }
   }
 
+  private collectGearItem(pk: PickupEntity, autoSell: boolean, autoSellGold?: number) {
+    const item = pk.gearItem;
+    if (!item) return;
+
+    if (autoSell) {
+      const gained = autoSellGold ?? Math.max(0, Math.round(item.sellValue));
+      this.gold += gained;
+      this.autoSoldCount += 1;
+      this.autoSoldGold += gained;
+      this.lastAutoSoldAt = Date.now();
+      audioEngine.playPickup('gold');
+      this.spawnBurst(this.player.x, this.player.y, 0xfacc15, 7, 90);
+      this.spawnDamageText(this.player.x, this.player.y - 32, `+${gained}g (Auto)`, '#facc15', false);
+      phaserBridge.emitGearCollected(item, true, this.playerEquippedInRun);
+      this.emitHudSnapshot(true);
+      return;
+    }
+
+    if (this.inventory.length >= MAX_INVENTORY_SIZE) {
+      return;
+    }
+
+    const meta = RARITY_META[item.rarity];
+    const colorInt = Phaser.Display.Color.HexStringToColor(meta.color).color;
+
+    audioEngine.playPickup('gear', item.rarity);
+    this.lootGlowSystem?.emitCollectBurst(pk.glowEmitterId, this.player.x, this.player.y, item.rarity);
+    pk.glowEmitterId = undefined;
+    this.spawnExpandingRing(
+      this.player.x,
+      this.player.y,
+      colorInt,
+      14,
+      item.rarity === 'mythic' ? 3.2 : item.rarity === 'legendary' ? 2.6 : 2.0,
+      320,
+      item.rarity === 'mythic' || item.rarity === 'legendary' ? 2.4 : 1.7
+    );
+    this.spawnDamageText(this.player.x, this.player.y - 32, `+${item.name}`, meta.color, false);
+
+    const hasEquippedAny = this.playerEquippedInRun;
+    this.inventory.push(item);
+    phaserBridge.emitGearCollected(item, false, hasEquippedAny);
+    if (item.rarity === 'mythic') {
+      phaserBridge.emitMythicPicked();
+    }
+    this.emitHudSnapshot(true);
+  }
+
   private collectPickup(pk: PickupEntity) {
     switch (pk.kind) {
       case 'xp': {
@@ -4954,39 +5039,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         break;
       }
       case 'gear': {
-        if (pk.gearItem) {
-          const item = pk.gearItem;
-          const meta = RARITY_META[item.rarity];
-          const colorInt = Phaser.Display.Color.HexStringToColor(meta.color).color;
-
-          audioEngine.playPickup('gear', item.rarity);
-          this.lootGlowSystem?.emitCollectBurst(pk.glowEmitterId, this.player.x, this.player.y, item.rarity);
-          pk.glowEmitterId = undefined;
-          this.spawnExpandingRing(
-            this.player.x,
-            this.player.y,
-            colorInt,
-            14,
-            item.rarity === 'mythic' ? 3.2 : item.rarity === 'legendary' ? 2.6 : 2.0,
-            320,
-            item.rarity === 'mythic' || item.rarity === 'legendary' ? 2.4 : 1.7
-          );
-          this.spawnDamageText(this.player.x, this.player.y - 32, `+${item.name}`, meta.color, false);
-
-          const hasEquippedAny = this.playerEquippedInRun;
-          if (this.inventory.length < 32) {
-            this.inventory.push(item);
-            phaserBridge.emitGearCollected(item, false, hasEquippedAny);
-            if (item.rarity === 'mythic') {
-              phaserBridge.emitMythicPicked();
-            }
-          } else {
-            this.gold += item.sellValue;
-            this.pushNotice(`Inventário cheio: vendido por ${item.sellValue} Ouro`, 'gold');
-            phaserBridge.emitGearCollected(item, true, hasEquippedAny);
-          }
-          this.emitHudSnapshot(true);
-        }
+        this.collectGearItem(pk, false);
         break;
       }
     }
@@ -5109,15 +5162,20 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.emitHudSnapshot(true);
   }
 
-  public debugSpawnLoot(rarity: Rarity, offsetX = 96, offsetY = 0) {
+  public debugSpawnLoot(rarity: Rarity, offsetX = 96, offsetY = 0, slot?: EquipmentSlot) {
     if (!this.isActiveRun || this.isEndingRun || !this.player) return;
     const generated = generateEquipmentItem({
       floor: Math.max(1, this.floor),
       luck: this.computedStats.luck,
       minRarity: rarity,
+      slot,
     });
     const exactItem: EquipmentItem = { ...generated, rarity };
     this.spawnPickup('gear', this.player.x + offsetX, this.player.y + offsetY, 1, exactItem, 'enemy');
+  }
+
+  public debugGetGroundGearCount(): number {
+    return this.pickups.filter((pk) => pk.kind === 'gear').length;
   }
 
   public getLootGlowStats(): LootGlowDebugStats | null {
@@ -5268,25 +5326,26 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       const price1 = Math.round(70 + this.floor * 18);
       const price2 = Math.round(140 + this.floor * 32);
       const priceHeal = Math.round(35 + this.floor * 8);
+      const inventoryFull = this.inventory.length >= MAX_INVENTORY_SIZE;
       payload = {
         id: near.id,
         kind: 'merchant',
         title: 'Comerciante Misterioso',
-        description: `O viajante encapuzado revela relíquias raras. Seu ouro atual: ${this.gold}.`,
+        description: `O viajante encapuzado revela relíquias raras. Seu ouro atual: ${this.gold}.${inventoryFull ? ' (Inventário cheio: 32/32)' : ''}`,
         choices: [
           {
             id: 'merch_item_0',
             label: `Comprar ${this.merchantStock[0].name}`,
-            detail: `${RARITY_META[this.merchantStock[0].rarity].label} · Equipamento de andar ${this.floor + 2}`,
+            detail: `${RARITY_META[this.merchantStock[0].rarity].label} · Equipamento de andar ${this.floor + 2}${inventoryFull ? ' · Inventário cheio' : ''}`,
             costGold: price1,
-            disabled: this.gold < price1,
+            disabled: this.gold < price1 || inventoryFull,
           },
           {
             id: 'merch_item_1',
             label: `Comprar ${this.merchantStock[1].name}`,
-            detail: `${RARITY_META[this.merchantStock[1].rarity].label} · Relíquia superior`,
+            detail: `${RARITY_META[this.merchantStock[1].rarity].label} · Relíquia superior${inventoryFull ? ' · Inventário cheio' : ''}`,
             costGold: price2,
-            disabled: this.gold < price2,
+            disabled: this.gold < price2 || inventoryFull,
           },
           {
             id: 'merch_heal',
@@ -5364,7 +5423,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         const idx = choiceId === 'merch_item_0' ? 0 : 1;
         const cost = idx === 0 ? Math.round(70 + this.floor * 18) : Math.round(140 + this.floor * 32);
         const item = this.merchantStock[idx];
-        if (item && this.gold >= cost) {
+        if (this.inventory.length >= MAX_INVENTORY_SIZE) {
+          this.pushNotice(INVENTORY_FULL_WARNING_MESSAGE, 'crimson');
+        } else if (item && this.gold >= cost) {
           this.gold -= cost;
           this.inventory.push(item);
           ref.used = true;
@@ -5480,6 +5541,11 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
   public unequipSlot(slot: EquipmentSlot) {
     const prev = this.equipped[slot];
     if (!prev) return;
+    if (this.inventory.length >= MAX_INVENTORY_SIZE) {
+      this.pushNotice(INVENTORY_FULL_WARNING_MESSAGE, 'crimson');
+      this.emitHudSnapshot(true);
+      return;
+    }
     delete this.equipped[slot];
     this.inventory.push(prev);
     audioEngine.playUiClick();
@@ -5508,15 +5574,61 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
   public sellItem(itemId: string) {
     const idx = this.inventory.findIndex((i) => i.id === itemId);
     if (idx === -1) return;
+    const item = this.inventory[idx];
+    if (item.protected) {
+      this.pushNotice('Item protegido. Remova a proteção para vender.', 'gold');
+      this.emitHudSnapshot(true);
+      return;
+    }
     const [removed] = this.inventory.splice(idx, 1);
     this.gold += removed.sellValue;
     audioEngine.playPickup('gold');
     this.emitHudSnapshot(true);
   }
 
+  public sellInferiorItems(): { count: number; gold: number } {
+    const { sellable, remaining, totalGold } = partitionInferiorInventoryItems(
+      this.inventory,
+      this.equipped
+    );
+    if (sellable.length === 0) {
+      return { count: 0, gold: 0 };
+    }
+    this.inventory = remaining;
+    this.gold += totalGold;
+    audioEngine.playPickup('gold');
+    this.emitHudSnapshot(true);
+    return { count: sellable.length, gold: totalGold };
+  }
+
+  public toggleItemFavorite(itemId: string) {
+    const target =
+      this.inventory.find((i) => i.id === itemId) ??
+      Object.values(this.equipped).find((i) => i?.id === itemId);
+    if (!target) return;
+    target.favorite = !target.favorite;
+    audioEngine.playUiClick();
+    this.emitHudSnapshot(true);
+  }
+
+  public toggleItemProtected(itemId: string) {
+    const target =
+      this.inventory.find((i) => i.id === itemId) ??
+      Object.values(this.equipped).find((i) => i?.id === itemId);
+    if (!target) return;
+    target.protected = !target.protected;
+    audioEngine.playUiClick();
+    this.emitHudSnapshot(true);
+  }
+
   public discardItem(itemId: string) {
     const idx = this.inventory.findIndex((i) => i.id === itemId);
     if (idx === -1) return;
+    if (this.inventory[idx].protected) {
+      this.pushNotice('Item protegido. Remova a proteção para descartar.', 'gold');
+      this.emitHudSnapshot(true);
+      return;
+    }
     this.inventory.splice(idx, 1);
     audioEngine.playUiClick();
     this.emitHudSnapshot(true);
@@ -6296,6 +6408,14 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
           : null,
       activeCastSlot: this.pendingCast ? this.pendingCast.slotIndex : null,
       autoAttackEnabled: this.settings.autoAttack,
+      autoSellSummary:
+        this.autoSoldCount > 0
+          ? {
+              count: this.autoSoldCount,
+              gold: this.autoSoldGold,
+              lastSoldAt: this.lastAutoSoldAt,
+            }
+          : undefined,
     };
 
     this.lastHudSnapshot = snap;

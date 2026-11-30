@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Coins, Lock, ShieldCheck, Star, Unlock } from 'lucide-react';
 import { BALANCE_CONFIG } from '../game/data/balanceConfig';
 import { CLASSES } from '../game/data/classes';
 import { getSkillEvolutionTier, SKILL_LIST, SKILLS, SYNERGIES } from '../game/data/skills';
@@ -11,7 +12,14 @@ import {
   getEquipmentUpgradeCost,
   RARITY_META,
 } from '../game/systems/balance';
-import type { EquipmentItem, RunHUDSnapshot, SkillId } from '../game/types';
+import {
+  evaluateEquipmentAgainstEquipped,
+  isEquipmentProtectedFromAutoSell,
+  LOOT_FILTER_DESCRIPTIONS,
+  MAX_INVENTORY_SIZE,
+  partitionInferiorInventoryItems,
+} from '../game/systems/equipmentManager';
+import type { EquipmentItem, LootFilterMode, RunHUDSnapshot, SkillId } from '../game/types';
 import {
   AttributesIcon,
   EquipmentSlotIcon,
@@ -31,6 +39,8 @@ import {
 interface CharacterOverlayProps {
   hud: RunHUDSnapshot;
   initialTab: 'inventory' | 'skills' | 'stats';
+  lootFilterMode: LootFilterMode;
+  onChangeLootFilterMode: (mode: LootFilterMode) => void;
   unseenItemIds?: string[];
   onViewedInventory?: () => void;
   onClose: () => void;
@@ -39,13 +49,18 @@ interface CharacterOverlayProps {
 export function CharacterOverlay({
   hud,
   initialTab,
+  lootFilterMode,
+  onChangeLootFilterMode,
   unseenItemIds = [],
   onViewedInventory,
   onClose,
 }: CharacterOverlayProps) {
   const [tab, setTab] = useState<'inventory' | 'skills' | 'stats'>(initialTab);
   const [selectedItemId, setSelectedItemId] = useState<string | null>(hud.inventory[0]?.id ?? null);
-  const [equipBestFeedback, setEquipBestFeedback] = useState<string | null>(null);
+  const [inventoryFeedback, setInventoryFeedback] = useState<{ text: string; tone: 'emerald' | 'gold' } | null>(null);
+  const lastManualFilterRef = useRef<'normal' | 'smart'>(
+    lootFilterMode === 'smart' ? 'smart' : 'normal'
+  );
   const highlightedNewIdsRef = useRef<Set<string>>(new Set(unseenItemIds));
 
   useEffect(() => {
@@ -55,10 +70,16 @@ export function CharacterOverlay({
   }, [tab, onViewedInventory]);
 
   useEffect(() => {
-    if (!equipBestFeedback) return;
-    const timer = window.setTimeout(() => setEquipBestFeedback(null), 2800);
+    if (lootFilterMode === 'normal' || lootFilterMode === 'smart') {
+      lastManualFilterRef.current = lootFilterMode;
+    }
+  }, [lootFilterMode]);
+
+  useEffect(() => {
+    if (!inventoryFeedback) return;
+    const timer = window.setTimeout(() => setInventoryFeedback(null), 3200);
     return () => window.clearTimeout(timer);
-  }, [equipBestFeedback]);
+  }, [inventoryFeedback]);
 
   const selectedItem: EquipmentItem | null =
     hud.inventory.find((i) => i.id === selectedItemId) ??
@@ -72,9 +93,21 @@ export function CharacterOverlay({
   );
   const compareEquipped =
     selectedItem && !isSelectedEquipped ? hud.equipped[selectedItem.slot] ?? null : null;
+  const selectedEval =
+    selectedItem && !isSelectedEquipped
+      ? evaluateEquipmentAgainstEquipped(selectedItem, hud.equipped)
+      : null;
+  const isSelectedAutoSellProtected = selectedItem
+    ? isEquipmentProtectedFromAutoSell(selectedItem, hud.equipped)
+    : false;
 
   const bestUpgrades = findBestEquipmentUpgrades(hud.inventory, hud.equipped, hud.level);
   const totalBestDelta = bestUpgrades.reduce((acc, u) => acc + u.delta, 0);
+  const inferiorPartition = partitionInferiorInventoryItems(hud.inventory, hud.equipped);
+  const inferiorCount = inferiorPartition.sellable.length;
+  const inferiorGold = inferiorPartition.totalGold;
+  const isInventoryFull = hud.inventory.length >= MAX_INVENTORY_SIZE;
+  const isAutoSellEnabled = lootFilterMode === 'auto_sell';
 
   const ctrl = phaserBridge.getController();
 
@@ -85,9 +118,30 @@ export function CharacterOverlay({
     if (equippedCount > 0) {
       setSelectedItemId(topUpgrade.item.id);
       const itemLabel = equippedCount === 1 ? '1 equipamento equipado' : `${equippedCount} equipamentos equipados`;
-      setEquipBestFeedback(
-        totalBestDelta > 0 ? `${itemLabel} (+${totalBestDelta} Poder)` : itemLabel
-      );
+      setInventoryFeedback({
+        text: totalBestDelta > 0 ? `${itemLabel} (+${totalBestDelta} Poder)` : itemLabel,
+        tone: 'emerald',
+      });
+    }
+  };
+
+  const handleSellInferior = () => {
+    if (!ctrl || inferiorCount === 0) return;
+    const result = ctrl.sellInferiorItems();
+    if (result.count > 0) {
+      const label =
+        result.count === 1
+          ? `1 item inferior vendido (+${result.gold} Ouro)`
+          : `${result.count} itens inferiores vendidos (+${result.gold} Ouro)`;
+      setInventoryFeedback({ text: label, tone: 'gold' });
+    }
+  };
+
+  const handleToggleAutoSell = () => {
+    if (isAutoSellEnabled) {
+      onChangeLootFilterMode(lastManualFilterRef.current);
+    } else {
+      onChangeLootFilterMode('auto_sell');
     }
   };
 
@@ -118,7 +172,7 @@ export function CharacterOverlay({
           {
             id: 'inventory',
             label: 'Inventário',
-            badge: `${hud.inventory.length}/32`,
+            badge: `${hud.inventory.length}/${MAX_INVENTORY_SIZE}`,
             icon: <InventoryIcon className="w-4 h-4" />,
           },
           {
@@ -137,7 +191,74 @@ export function CharacterOverlay({
       {/* Content Body */}
       <div className="flex-1 overflow-y-auto custom-scroll p-5 sm:p-6">
         {tab === 'inventory' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          <div className="space-y-4">
+            {/* Compact Loot Filter & Auto-Sell Control Strip */}
+            <RpgPanel bezel="subtle" chamfer="sm" innerClassName="px-3.5 py-2.5">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-display text-xs font-bold uppercase tracking-[0.14em] text-[#f7de9c]">
+                      Filtro de Coleta & Venda Automática
+                    </span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isAutoSellEnabled}
+                      data-testid="inventory-autosell-toggle"
+                      onClick={handleToggleAutoSell}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] font-mono-num font-bold uppercase tracking-wider border transition-colors cursor-pointer ${
+                        isAutoSellEnabled
+                          ? 'bg-[#3b290b] border-[#facc15]/80 text-[#fef08a]'
+                          : 'bg-[#120e1b] border-white/15 text-[#a89e90] hover:text-[#f2ead9]'
+                      }`}
+                    >
+                      <Coins className="w-3.5 h-3.5" />
+                      <span>Venda Auto: {isAutoSellEnabled ? 'Ativa' : 'Inativa'}</span>
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 mt-1">
+                    <p className="text-[11px] text-[#a59b8c]">
+                      {LOOT_FILTER_DESCRIPTIONS[lootFilterMode]}
+                    </p>
+                    {hud.autoSellSummary && hud.autoSellSummary.count > 0 && (
+                      <span
+                        data-testid="inventory-autosell-summary"
+                        className="text-[10px] font-mono-num text-[#e6c982] bg-[#1a140b] border border-[#c99a45]/35 px-2 py-0.5 shrink-0"
+                      >
+                        Vendidos auto: {hud.autoSellSummary.count} · +{hud.autoSellSummary.gold}g
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div
+                  className="flex flex-wrap items-center gap-1.5 shrink-0"
+                  role="group"
+                  aria-label="Modo do filtro de coleta"
+                >
+                  {(
+                    [
+                      ['normal', 'Normal'],
+                      ['smart', 'Inteligente'],
+                      ['auto_sell', 'Venda Auto'],
+                    ] as Array<[LootFilterMode, string]>
+                  ).map(([mode, label]) => (
+                    <RpgButton
+                      key={mode}
+                      size="sm"
+                      variant={mode === 'auto_sell' && lootFilterMode === mode ? 'gold' : 'secondary'}
+                      active={lootFilterMode === mode}
+                      onClick={() => onChangeLootFilterMode(mode)}
+                      data-testid={`loot-filter-btn-${mode}`}
+                    >
+                      {label}
+                    </RpgButton>
+                  ))}
+                </div>
+              </div>
+            </RpgPanel>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Equipped Slots */}
             <div className="lg:col-span-4 flex flex-col gap-2">
               <RpgSectionLabel className="mb-1">
@@ -174,8 +295,14 @@ export function CharacterOverlay({
                         <EquipmentSlotIcon slot={slot} className="w-5 h-5" />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-[10px] uppercase tracking-[0.14em] text-[#9a9083]">
-                          {EQUIPMENT_SLOT_LABELS[slot]}
+                        <div className="flex items-center justify-between gap-1 text-[10px] uppercase tracking-[0.14em] text-[#9a9083]">
+                          <span>{EQUIPMENT_SLOT_LABELS[slot]}</span>
+                          {eq && (eq.favorite || eq.protected) && (
+                            <span className="inline-flex items-center gap-1 shrink-0">
+                              {eq.favorite && <Star className="w-3 h-3 text-[#facc15] fill-[#facc15]" />}
+                              {eq.protected && <Lock className="w-3 h-3 text-[#38bdf8]" />}
+                            </span>
+                          )}
                         </div>
                         {eq ? (
                           <div className="text-sm font-semibold truncate mt-0.5" style={{ color: meta!.color }}>
@@ -193,8 +320,18 @@ export function CharacterOverlay({
 
             {/* Backpack Grid */}
             <div className="lg:col-span-4 flex flex-col">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
-                <RpgSectionLabel>Mochila</RpgSectionLabel>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <RpgSectionLabel>
+                  Mochila{' '}
+                  <span
+                    data-testid="inventory-capacity-label"
+                    className={`font-mono-num ml-1 ${isInventoryFull ? 'text-[#f87171]' : 'text-[#b7aa97]'}`}
+                  >
+                    ({hud.inventory.length}/{MAX_INVENTORY_SIZE})
+                  </span>
+                </RpgSectionLabel>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 mb-2.5">
                 <RpgButton
                   variant={bestUpgrades.length > 0 ? 'gold' : 'secondary'}
                   size="sm"
@@ -210,14 +347,44 @@ export function CharacterOverlay({
                 >
                   {bestUpgrades.length > 0 ? `Equipar Melhor (${bestUpgrades.length})` : 'Equipar Melhor'}
                 </RpgButton>
+                <RpgButton
+                  variant={inferiorCount > 0 ? 'secondary' : 'ghost'}
+                  size="sm"
+                  disabled={inferiorCount === 0}
+                  icon={<Coins className="w-3.5 h-3.5" />}
+                  onClick={handleSellInferior}
+                  data-testid="sell-inferior-button"
+                  title={
+                    inferiorCount > 0
+                      ? `Vender ${inferiorCount} equipamento${inferiorCount > 1 ? 's' : ''} inferior${inferiorCount > 1 ? 'es' : ''} por +${inferiorGold} Ouro (preserva favoritos, protegidos e exclusivos)`
+                      : 'Nenhum equipamento inferior desprotegido na mochila'
+                  }
+                >
+                  {inferiorCount > 0
+                    ? `Vender Inferiores (${inferiorCount} · +${inferiorGold}g)`
+                    : 'Vender Inferiores'}
+                </RpgButton>
               </div>
-              {equipBestFeedback && (
+              {isInventoryFull && (
+                <div
+                  role="status"
+                  data-testid="inventory-full-banner"
+                  className="mb-2.5 px-3 py-1.5 bg-[#2a1116] border border-[#f87171]/55 text-[11px] font-medium text-[#fecaca]"
+                >
+                  Inventário cheio (32/32). Venda ou descarte equipamentos para liberar espaço.
+                </div>
+              )}
+              {inventoryFeedback && (
                 <div
                   role="status"
                   data-testid="equip-best-feedback"
-                  className="mb-2.5 px-3 py-1.5 bg-[#12261c] border border-[#4ade80]/45 text-[11px] font-mono-num font-semibold text-[#86efac]"
+                  className={`mb-2.5 px-3 py-1.5 text-[11px] font-mono-num font-semibold border ${
+                    inventoryFeedback.tone === 'gold'
+                      ? 'bg-[#261e0d] border-[#facc15]/50 text-[#fef08a]'
+                      : 'bg-[#12261c] border-[#4ade80]/45 text-[#86efac]'
+                  }`}
                 >
-                  ◆ {equipBestFeedback}
+                  ◆ {inventoryFeedback.text}
                 </div>
               )}
               {hud.inventory.length === 0 ? (
@@ -229,11 +396,10 @@ export function CharacterOverlay({
                   {hud.inventory.map((item) => {
                     const meta = RARITY_META[item.rarity];
                     const active = selectedItem?.id === item.id;
-                    const eqCurrent = hud.equipped[item.slot];
-                    const delta = eqCurrent
-                      ? getEquipmentPowerScore(item) - getEquipmentPowerScore(eqCurrent)
-                      : getEquipmentPowerScore(item);
+                    const evaluation = evaluateEquipmentAgainstEquipped(item, hud.equipped);
+                    const delta = evaluation.delta;
                     const isNewlyPicked = highlightedNewIdsRef.current.has(item.id);
+                    const protectedAuto = isEquipmentProtectedFromAutoSell(item, hud.equipped);
                     return (
                       <button
                         key={item.id}
@@ -257,7 +423,22 @@ export function CharacterOverlay({
                             <span className="text-[#9a9083] uppercase tracking-wider truncate">
                               {EQUIPMENT_SLOT_LABELS[item.slot]}
                             </span>
-                            <div className="flex items-center gap-1.5 shrink-0">
+                            <div className="flex items-center gap-1 shrink-0">
+                              {item.favorite && (
+                                <Star
+                                  className="w-3 h-3 text-[#facc15] fill-[#facc15]"
+                                  aria-label="Favorito"
+                                />
+                              )}
+                              {item.protected && (
+                                <Lock className="w-3 h-3 text-[#38bdf8]" aria-label="Protegido" />
+                              )}
+                              {!item.favorite && !item.protected && protectedAuto && (
+                                <ShieldCheck
+                                  className="w-3 h-3 text-[#d8b4fe]"
+                                  aria-label="Exclusivo"
+                                />
+                              )}
                               {isNewlyPicked && (
                                 <span className="px-1 py-[1px] bg-[#3b1c0e] border border-[#f7de9c]/75 font-mono-num text-[9px] font-bold text-[#f7de9c] tracking-wider leading-none">
                                   NOVO
@@ -288,7 +469,7 @@ export function CharacterOverlay({
 
             {/* Inspector & Comparison */}
             <div className="lg:col-span-4">
-              <RpgPanel bezel="subtle" chamfer="md" className="h-full" innerClassName="p-5 flex flex-col justify-between">
+              <RpgPanel bezel="subtle" chamfer="md" className="h-full" innerClassName="p-4 flex flex-col justify-between">
                 {selectedItem ? (
                   <>
                     <div>
@@ -304,19 +485,19 @@ export function CharacterOverlay({
                         </span>
                       </div>
                       <h4
-                        className="font-display text-lg font-bold mt-1.5"
+                        className="font-display text-base font-bold mt-1 leading-snug"
                         style={{ color: RARITY_META[selectedItem.rarity].color }}
                       >
                         {selectedItem.name} {selectedItem.upgradeLevel > 0 ? `+${selectedItem.upgradeLevel}` : ''}
                       </h4>
-                      <div className="text-xs text-[#9a9083] mt-1 font-mono-num">
+                      <div className="text-xs text-[#9a9083] mt-0.5 font-mono-num">
                         Nível necessário: {selectedItem.requiredLevel}{' '}
                         {hud.level < selectedItem.requiredLevel && (
                           <span className="text-[#f87171]">(Bloqueado)</span>
                         )}
                       </div>
 
-                      <div className="mt-4 pt-3 border-t border-[#c99a45]/25 space-y-1.5 text-sm font-mono-num">
+                      <div className="mt-2.5 pt-2.5 border-t border-[#c99a45]/25 space-y-1 text-xs font-mono-num">
                         {formatItemStats(selectedItem).map((line) => (
                           <div key={line} className="text-[#f2ead9]">
                             {line}
@@ -325,44 +506,118 @@ export function CharacterOverlay({
                       </div>
 
                       {selectedItem.specialEffect && (
-                        <div className="mt-3 p-2.5 bg-[#23113a] border border-[#c084fc]/50 text-xs text-[#f3d4ff]">
+                        <div className="mt-2.5 p-2 bg-[#23113a] border border-[#c084fc]/50 text-xs text-[#f3d4ff]">
                           ◆ {selectedItem.specialEffect.label}
                         </div>
                       )}
 
-                      {compareEquipped && (
-                        <div className="mt-4 pt-3 border-t border-[#c99a45]/25">
-                          <div className="text-[11px] uppercase tracking-wider text-[#9a9083]">
+                      {compareEquipped && selectedEval && (
+                        <div className="mt-2.5 pt-2.5 border-t border-[#c99a45]/25">
+                          <div className="text-[10px] uppercase tracking-wider text-[#9a9083] truncate">
                             Comparação com Equipado ({compareEquipped.name})
                           </div>
-                          <div className="text-xs font-mono-num mt-1">
-                            Diferença de Poder:{' '}
+                          <div className="text-xs font-mono-num mt-1 flex items-center justify-between gap-2">
+                            <span>
+                              Diferença de Poder:{' '}
+                              <span
+                                className={
+                                  selectedEval.delta >= 0
+                                    ? 'text-[#4ade80] font-bold'
+                                    : 'text-[#f87171] font-bold'
+                                }
+                              >
+                                {selectedEval.delta >= 0 ? '+' : ''}
+                                {selectedEval.delta}
+                              </span>
+                            </span>
                             <span
-                              className={
-                                getEquipmentPowerScore(selectedItem) >= getEquipmentPowerScore(compareEquipped)
-                                  ? 'text-[#4ade80] font-bold'
-                                  : 'text-[#f87171] font-bold'
-                              }
+                              className={`text-[10px] uppercase tracking-wider font-bold ${
+                                selectedEval.isInferior
+                                  ? 'text-[#f87171]'
+                                  : selectedEval.status === 'equal'
+                                    ? 'text-[#b7aa97]'
+                                    : 'text-[#4ade80]'
+                              }`}
                             >
-                              {getEquipmentPowerScore(selectedItem) - getEquipmentPowerScore(compareEquipped) >= 0
-                                ? '+'
-                                : ''}
-                              {getEquipmentPowerScore(selectedItem) - getEquipmentPowerScore(compareEquipped)}
+                              {selectedEval.isInferior
+                                ? 'Inferior'
+                                : selectedEval.status === 'equal'
+                                  ? 'Equivalente'
+                                  : 'Superior'}
                             </span>
                           </div>
                         </div>
                       )}
+
+                      {isSelectedAutoSellProtected && (
+                        <div className="mt-2.5 px-2.5 py-1 bg-[#131d2b] border border-[#38bdf8]/40 text-[11px] text-[#bae6fd] flex items-center gap-1.5">
+                          <ShieldCheck className="w-3.5 h-3.5 shrink-0 text-[#38bdf8]" />
+                          <span>
+                            Protegido contra venda automática (
+                            {isSelectedEquipped
+                              ? 'Equipado'
+                              : selectedItem.protected
+                                ? 'Protegido'
+                                : selectedItem.favorite
+                                  ? 'Favorito'
+                                  : selectedItem.exclusive
+                                    ? 'Exclusivo'
+                                    : 'Relíquia Mítica'}
+                            )
+                          </span>
+                        </div>
+                      )}
                     </div>
 
-                    <div className="mt-5 pt-4 border-t border-[#c99a45]/25 flex flex-col gap-2">
+                    <div className="mt-3 pt-3 border-t border-[#c99a45]/25 flex flex-col gap-1.5">
+                      {/* Favorite & Protect toggles */}
+                      <div className="grid grid-cols-2 gap-2">
+                        <RpgButton
+                          variant={selectedItem.favorite ? 'gold' : 'ghost'}
+                          size="sm"
+                          fullWidth
+                          icon={
+                            <Star
+                              className={`w-3.5 h-3.5 ${selectedItem.favorite ? 'fill-current' : ''}`}
+                            />
+                          }
+                          onClick={() => ctrl?.toggleItemFavorite(selectedItem.id)}
+                          data-testid="toggle-favorite-btn"
+                        >
+                          {selectedItem.favorite ? 'Favorito' : 'Favoritar'}
+                        </RpgButton>
+                        <RpgButton
+                          variant={selectedItem.protected ? 'arcane' : 'ghost'}
+                          size="sm"
+                          fullWidth
+                          icon={
+                            selectedItem.protected ? (
+                              <Lock className="w-3.5 h-3.5" />
+                            ) : (
+                              <Unlock className="w-3.5 h-3.5" />
+                            )
+                          }
+                          onClick={() => ctrl?.toggleItemProtected(selectedItem.id)}
+                          data-testid="toggle-protected-btn"
+                        >
+                          {selectedItem.protected ? 'Protegido' : 'Proteger'}
+                        </RpgButton>
+                      </div>
+
                       {isSelectedEquipped ? (
                         <RpgButton
                           variant="secondary"
                           size="sm"
                           fullWidth
+                          disabled={isInventoryFull}
+                          title={
+                            isInventoryFull
+                              ? 'Inventário cheio (32/32). Libere espaço para desequipar.'
+                              : 'Mover equipamento para a mochila'
+                          }
                           onClick={() => ctrl?.unequipSlot(selectedItem.slot)}
                         >
-                          Desequipar
+                          {isInventoryFull ? 'Mochila Cheia (32/32)' : 'Desequipar'}
                         </RpgButton>
                       ) : (
                         <RpgButton
@@ -394,6 +649,12 @@ export function CharacterOverlay({
                             variant="secondary"
                             size="sm"
                             fullWidth
+                            disabled={Boolean(selectedItem.protected)}
+                            title={
+                              selectedItem.protected
+                                ? 'Item protegido. Desative a proteção para vender.'
+                                : `Vender por ${selectedItem.sellValue} Ouro`
+                            }
                             onClick={() => ctrl?.sellItem(selectedItem.id)}
                           >
                             Vender (+{selectedItem.sellValue}g)
@@ -402,6 +663,12 @@ export function CharacterOverlay({
                             variant="danger"
                             size="sm"
                             fullWidth
+                            disabled={Boolean(selectedItem.protected)}
+                            title={
+                              selectedItem.protected
+                                ? 'Item protegido. Desative a proteção para descartar.'
+                                : 'Descartar equipamento permanentemente'
+                            }
                             onClick={() => ctrl?.discardItem(selectedItem.id)}
                           >
                             Descartar
@@ -414,6 +681,7 @@ export function CharacterOverlay({
                   <div className="text-sm text-[#9a9083]">Selecione um equipamento para inspecionar.</div>
                 )}
               </RpgPanel>
+            </div>
             </div>
           </div>
         )}

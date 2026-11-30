@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react';
-import { CINEMATIC_ARTWORKS, type CinematicArtworkKey } from '../game/data/cinematicAssets';
+import {
+  CINEMATIC_ARTWORKS,
+  isCinematicArtworkReady,
+  preloadCinematicArtwork,
+  preloadCinematicArtworks,
+  type CinematicArtworkKey,
+} from '../game/data/cinematicAssets';
 import {
   CINEMATICS,
   type CinematicCameraMotion,
@@ -235,6 +241,10 @@ export const CinematicSequence: React.FC<CinematicSequenceProps> = ({
 }) => {
   const cinematic = CINEMATICS[cinematicId];
   const beats = useMemo(() => flattenCinematicBeats(cinematic), [cinematic]);
+  const sceneArtworkKeys = useMemo(
+    () => Array.from(new Set(cinematic.scenes.map((s) => s.artworkKey))),
+    [cinematic]
+  );
 
   const [playback, setPlayback] = useState<CinematicPlaybackState>(() =>
     createInitialPlaybackState()
@@ -243,8 +253,24 @@ export const CinematicSequence: React.FC<CinematicSequenceProps> = ({
   const [autoAdvance, setAutoAdvance] = useState<boolean>(false);
   const [autoProgress, setAutoProgress] = useState<number>(0);
   const [cameraProgress, setCameraProgress] = useState<number>(0);
-  const [previousArtworkKey, setPreviousArtworkKey] = useState<CinematicArtworkKey | null>(null);
-  const [sceneFadeIn, setSceneFadeIn] = useState<boolean>(true);
+
+  // Double-buffered crossfade state: outgoing layer stays 100% opaque underneath while
+  // the incoming layer smoothly fades 0 -> 1 ONLY once decoded, preventing solid-color flashes.
+  const firstArtworkKey = cinematic.scenes[0]?.artworkKey ?? 'aetherion_citadel';
+  const [displayedArtworkKey, setDisplayedArtworkKey] =
+    useState<CinematicArtworkKey>(firstArtworkKey);
+  const [outgoingArtworkKey, setOutgoingArtworkKey] = useState<CinematicArtworkKey | null>(null);
+  const [outgoingTransform, setOutgoingTransform] = useState<string>(
+    computeCameraTransform(cinematic.scenes[0]?.cameraMotion ?? 'dolly_in', 0)
+  );
+  const [incomingVisible, setIncomingVisible] = useState<boolean>(true);
+  const [readyArtworks, setReadyArtworks] = useState<Record<string, boolean>>(() => {
+    const initial: Record<string, boolean> = {};
+    for (const key of sceneArtworkKeys) {
+      if (isCinematicArtworkReady(key)) initial[key] = true;
+    }
+    return initial;
+  });
   const [failedArtworks, setFailedArtworks] = useState<Record<string, boolean>>({});
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -257,10 +283,16 @@ export const CinematicSequence: React.FC<CinematicSequenceProps> = ({
   const revealedAtPerfRef = useRef<number | null>(null);
   const sceneStartPerfRef = useRef<number>(performance.now());
   const activeSceneIndexRef = useRef<number>(0);
+  const transitionTokenRef = useRef<number>(0);
+  const fadeClearTimerRef = useRef<number | null>(null);
+  const displayedArtworkRef = useRef<CinematicArtworkKey>(firstArtworkKey);
+  displayedArtworkRef.current = displayedArtworkKey;
+  const cameraTransformRef = useRef<string>(
+    computeCameraTransform(cinematic.scenes[0]?.cameraMotion ?? 'dolly_in', 0)
+  );
 
   const currentBeat = beats[playback.beatIndex] ?? beats[0];
   const currentScene = currentBeat.scene;
-  const currentArtwork = CINEMATIC_ARTWORKS[currentScene.artworkKey];
   const isFinalBeat = playback.beatIndex >= beats.length - 1;
 
   // Keep latest state in refs for stable RAF & keyboard handlers
@@ -278,47 +310,117 @@ export const CinematicSequence: React.FC<CinematicSequenceProps> = ({
     onCompleteRef.current();
   }, []);
 
+  // Preload & decode every artwork used in this cinematic immediately on mount
+  useEffect(() => {
+    let cancelled = false;
+    void preloadCinematicArtworks(sceneArtworkKeys).then((results) => {
+      if (cancelled) return;
+      setReadyArtworks((prev) => {
+        const next = { ...prev };
+        sceneArtworkKeys.forEach((key, idx) => {
+          if (results[idx]) next[key] = true;
+        });
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [sceneArtworkKeys]);
+
   // Reset state cleanly if cinematicId changes
   useEffect(() => {
     completedRef.current = false;
+    transitionTokenRef.current += 1;
+    if (fadeClearTimerRef.current !== null) {
+      window.clearTimeout(fadeClearTimerRef.current);
+      fadeClearTimerRef.current = null;
+    }
+
     const init = createInitialPlaybackState();
+    const firstScene = cinematic.scenes[0];
+    const startKey = firstScene?.artworkKey ?? 'aetherion_citadel';
+
     setPlayback(init);
     setVisibleChars(0);
     setAutoProgress(0);
     setCameraProgress(0);
-    setPreviousArtworkKey(null);
-    setSceneFadeIn(true);
+    setDisplayedArtworkKey(startKey);
+    displayedArtworkRef.current = startKey;
+    setOutgoingArtworkKey(null);
+    setIncomingVisible(true);
     beatStartPerfRef.current = performance.now();
     revealedAtPerfRef.current = null;
     sceneStartPerfRef.current = performance.now();
     activeSceneIndexRef.current = 0;
 
-    const firstScene = cinematic.scenes[0];
     if (firstScene) {
       audioEngine.setCinematicAmbience(firstScene.theme);
       audioEngine.playCinematicSceneCue(firstScene.theme);
     }
 
     return () => {
+      if (fadeClearTimerRef.current !== null) {
+        window.clearTimeout(fadeClearTimerRef.current);
+        fadeClearTimerRef.current = null;
+      }
       audioEngine.stopAmbience();
     };
   }, [cinematic]);
 
+  const startCrossfade = useCallback((fromKey: CinematicArtworkKey, toKey: CinematicArtworkKey) => {
+    if (fadeClearTimerRef.current !== null) {
+      window.clearTimeout(fadeClearTimerRef.current);
+      fadeClearTimerRef.current = null;
+    }
+    setOutgoingTransform(cameraTransformRef.current);
+    setOutgoingArtworkKey(fromKey);
+    setDisplayedArtworkKey(toKey);
+    displayedArtworkRef.current = toKey;
+    setIncomingVisible(false);
+
+    // Double RAF ensures the incoming pre-mounted layer commits opacity:0 before transitioning to 1
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        setIncomingVisible(true);
+      });
+    });
+
+    fadeClearTimerRef.current = window.setTimeout(() => {
+      setOutgoingArtworkKey(null);
+      fadeClearTimerRef.current = null;
+    }, 620);
+  }, []);
+
   const transitionToScene = useCallback(
-    (fromArtwork: CinematicArtworkKey, nextScene: CinematicSceneDef) => {
-      if (fromArtwork !== nextScene.artworkKey) {
-        setPreviousArtworkKey(fromArtwork);
-        setSceneFadeIn(false);
-        requestAnimationFrame(() => {
-          setSceneFadeIn(true);
-        });
-      }
+    (_fromArtwork: CinematicArtworkKey, nextScene: CinematicSceneDef) => {
+      const targetKey = nextScene.artworkKey;
+      const currentShownKey = displayedArtworkRef.current;
+
       sceneStartPerfRef.current = performance.now();
       setCameraProgress(0);
       audioEngine.setCinematicAmbience(nextScene.theme);
       audioEngine.playCinematicSceneCue(nextScene.theme);
+
+      if (currentShownKey === targetKey) {
+        return;
+      }
+
+      const token = ++transitionTokenRef.current;
+      if (isCinematicArtworkReady(targetKey)) {
+        startCrossfade(currentShownKey, targetKey);
+      } else {
+        // Hold current artwork fully visible until the next image finishes decoding (zero solid flash)
+        void preloadCinematicArtwork(targetKey).then((ok) => {
+          if (completedRef.current || transitionTokenRef.current !== token) return;
+          if (ok) {
+            setReadyArtworks((prev) => ({ ...prev, [targetKey]: true }));
+          }
+          startCrossfade(displayedArtworkRef.current, targetKey);
+        });
+      }
     },
-    []
+    [startCrossfade]
   );
 
   const advance = useCallback(() => {
@@ -520,9 +622,7 @@ export const CinematicSequence: React.FC<CinematicSequenceProps> = ({
     : currentBeat.line.text.slice(0, visibleChars);
 
   const cameraTransform = computeCameraTransform(currentScene.cameraMotion, cameraProgress);
-  const prevArtworkAsset = previousArtworkKey ? CINEMATIC_ARTWORKS[previousArtworkKey] : null;
-  const activeArtFailed = Boolean(failedArtworks[currentArtwork.key]);
-  const prevArtFailed = prevArtworkAsset ? Boolean(failedArtworks[prevArtworkAsset.key]) : true;
+  cameraTransformRef.current = cameraTransform;
 
   const finalCtaLabel =
     cinematicId === 'floor100_ascension' ? 'Despertar Ascensão Infinita' : 'Adentrar as Ruínas';
@@ -535,83 +635,97 @@ export const CinematicSequence: React.FC<CinematicSequenceProps> = ({
       aria-label={cinematic.title}
       data-testid="cinematic-sequence"
     >
-      {/* FULL-STAGE PAINTED SCENE & CAMERA CHOREOGRAPHY */}
+      {/* FULL-STAGE PAINTED SCENE & CAMERA CHOREOGRAPHY (PRE-MOUNTED COMPOSITOR LAYERS) */}
       <div
         className="absolute inset-0 overflow-hidden cursor-pointer"
         onClick={advance}
         aria-label="Clique para revelar ou avançar o texto"
       >
-        {/* Outgoing painting layer for smooth crossfade */}
-        {prevArtworkAsset && (
-          <div
-            className="absolute inset-0 transition-opacity duration-700"
-            style={{
-              background: prevArtworkAsset.fallbackGradient,
-              opacity: sceneFadeIn ? 0 : 1,
-            }}
-          >
-            {!prevArtFailed && (
-              <img
-                src={prevArtworkAsset.src}
-                alt=""
-                aria-hidden="true"
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover opacity-85"
-                style={{ objectPosition: prevArtworkAsset.focalPoint }}
-              />
-            )}
-          </div>
-        )}
+        {sceneArtworkKeys.map((artKey) => {
+          const asset = CINEMATIC_ARTWORKS[artKey];
+          const isDisplayed = artKey === displayedArtworkKey;
+          const isOutgoing = artKey === outgoingArtworkKey && !isDisplayed;
+          const isFailed = Boolean(failedArtworks[artKey]);
+          const isReady = Boolean(readyArtworks[artKey]) || isCinematicArtworkReady(artKey);
 
-        {/* Active painted dark-fantasy scene with choreographed camera movement */}
-        <div
-          key={currentScene.id}
-          className="absolute inset-0 transition-opacity duration-700 ease-out"
-          style={{
-            background: currentArtwork.fallbackGradient,
-            opacity: sceneFadeIn ? 1 : 0,
-          }}
-        >
-          {!activeArtFailed && (
-            <img
-              src={currentArtwork.src}
-              alt={currentArtwork.alt}
-              referrerPolicy="no-referrer"
-              onError={() =>
-                setFailedArtworks((prev) => ({ ...prev, [currentArtwork.key]: true }))
-              }
-              className="w-full h-full object-cover will-change-transform"
+          const layerOpacity = isDisplayed
+            ? incomingVisible
+              ? 1
+              : 0
+            : isOutgoing
+              ? 1
+              : 0;
+          const layerZIndex = isDisplayed ? 2 : isOutgoing ? 1 : 0;
+          const shouldAnimateOpacity = isDisplayed && incomingVisible;
+
+          return (
+            <div
+              key={artKey}
+              data-testid={isDisplayed ? 'cinematic-active-artwork' : undefined}
+              data-artwork-key={artKey}
+              data-artwork-ready={isReady ? 'true' : 'false'}
+              className="absolute inset-0 pointer-events-none"
               style={{
-                objectPosition: currentArtwork.focalPoint,
-                transform: cameraTransform,
+                background: isFailed ? asset.fallbackGradient : '#040307',
+                zIndex: layerZIndex,
+                opacity: layerOpacity,
+                transition: shouldAnimateOpacity ? 'opacity 540ms cubic-bezier(0.22, 1, 0.36, 1)' : 'none',
+                visibility: isDisplayed || isOutgoing ? 'visible' : 'hidden',
+                willChange: isDisplayed || isOutgoing ? 'opacity' : 'auto',
               }}
-            />
-          )}
-        </div>
+            >
+              {!isFailed && (
+                <img
+                  src={asset.src}
+                  alt={isDisplayed ? asset.alt : ''}
+                  aria-hidden={!isDisplayed}
+                  loading="eager"
+                  decoding="sync"
+                  referrerPolicy="no-referrer"
+                  onLoad={() =>
+                    setReadyArtworks((prev) => (prev[artKey] ? prev : { ...prev, [artKey]: true }))
+                  }
+                  onError={() =>
+                    setFailedArtworks((prev) => ({ ...prev, [artKey]: true }))
+                  }
+                  className="w-full h-full object-cover will-change-transform"
+                  style={{
+                    objectPosition: asset.focalPoint,
+                    transform: isDisplayed
+                      ? cameraTransform
+                      : isOutgoing
+                        ? outgoingTransform
+                        : 'translate3d(0%, 0%, 0) scale(1.04)',
+                  }}
+                />
+              )}
+            </div>
+          );
+        })}
 
         {/* Real-time atmospheric lighting & particle overlay */}
         <canvas
           ref={canvasRef}
-          className="absolute inset-0 w-full h-full pointer-events-none"
+          className="absolute inset-0 w-full h-full pointer-events-none z-[3]"
         />
 
         {/* Cinema vignette + high-contrast top/bottom reading scrims */}
         <div
-          className="absolute inset-0 pointer-events-none"
+          className="absolute inset-0 pointer-events-none z-[4]"
           style={{
             background:
               'radial-gradient(ellipse at 50% 42%, rgba(4,3,7,0.04) 24%, rgba(4,3,7,0.68) 100%)',
           }}
         />
         <div
-          className="absolute inset-x-0 top-0 h-36 pointer-events-none"
+          className="absolute inset-x-0 top-0 h-36 pointer-events-none z-[4]"
           style={{
             background:
               'linear-gradient(180deg, rgba(4,3,7,0.92) 0%, rgba(4,3,7,0.52) 55%, rgba(4,3,7,0) 100%)',
           }}
         />
         <div
-          className="absolute inset-x-0 bottom-0 h-[52%] pointer-events-none"
+          className="absolute inset-x-0 bottom-0 h-[52%] pointer-events-none z-[4]"
           style={{
             background:
               'linear-gradient(0deg, rgba(4,3,7,0.98) 0%, rgba(7,5,12,0.88) 48%, rgba(7,5,12,0.34) 80%, rgba(4,3,7,0) 100%)',
@@ -647,7 +761,7 @@ export const CinematicSequence: React.FC<CinematicSequenceProps> = ({
 
         <div className="flex items-center gap-2 pointer-events-auto shrink-0">
           <RpgButton
-            variant={autoAdvance ? 'gold' : 'iron'}
+            variant={autoAdvance ? 'gold' : 'secondary'}
             size="sm"
             icon={
               autoAdvance ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />
@@ -668,7 +782,7 @@ export const CinematicSequence: React.FC<CinematicSequenceProps> = ({
             {autoAdvance ? 'Auto: Ligado' : 'Auto: Manual'}
           </RpgButton>
           <RpgButton
-            variant="iron"
+            variant="secondary"
             size="sm"
             icon={<SkipIcon className="w-3.5 h-3.5" />}
             onClick={(e) => {

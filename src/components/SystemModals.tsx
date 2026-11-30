@@ -1,7 +1,18 @@
 import { useState } from 'react';
 import { CLASSES } from '../game/data/classes';
 import { SKILL_LIST, SYNERGIES } from '../game/data/skills';
-import type { CastMode, ClassId, RunSummarySnapshot, SettingsData, SkillId } from '../game/types';
+import {
+  LOOT_FILTER_DESCRIPTIONS,
+  normalizeLootFilterMode,
+} from '../game/systems/equipmentManager';
+import type {
+  CastMode,
+  ClassId,
+  LootFilterMode,
+  RunSummarySnapshot,
+  SettingsData,
+  SkillId,
+} from '../game/types';
 import {
   CrystalIcon,
   PauseIcon,
@@ -328,6 +339,42 @@ export function SettingsModal({
           checked={Boolean(settings.skipRepeatedTransitions)}
           onChange={(v) => onUpdate({ ...settings, skipRepeatedTransitions: v })}
         />
+
+        {/* Equipment Pickup Filter & Auto-Sell */}
+        <div className="pt-3 border-t border-[#c99a45]/25 space-y-2.5">
+          <RpgSectionLabel>Filtro de Coleta de Equipamentos</RpgSectionLabel>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 py-1">
+            <div>
+              <div className="text-[#e0d6c4]">Modo de Coleta no Chão</div>
+              <div className="text-[11px] text-[#9a9083]">
+                {LOOT_FILTER_DESCRIPTIONS[normalizeLootFilterMode(settings.lootFilterMode)]}
+              </div>
+            </div>
+            <div className="flex gap-1 shrink-0">
+              {(
+                [
+                  ['normal', 'Normal'],
+                  ['smart', 'Inteligente'],
+                  ['auto_sell', 'Venda Auto'],
+                ] as Array<[LootFilterMode, string]>
+              ).map(([mode, label]) => {
+                const activeMode = normalizeLootFilterMode(settings.lootFilterMode);
+                return (
+                  <RpgButton
+                    key={mode}
+                    size="sm"
+                    variant={mode === 'auto_sell' && activeMode === mode ? 'gold' : 'secondary'}
+                    active={activeMode === mode}
+                    data-testid={`settings-loot-filter-${mode}`}
+                    onClick={() => onUpdate({ ...settings, lootFilterMode: mode })}
+                  >
+                    {label}
+                  </RpgButton>
+                );
+              })}
+            </div>
+          </div>
+        </div>
 
         {/* Combat, Targeting & Cast Modes */}
         <div className="pt-3 border-t border-[#c99a45]/25 space-y-3">

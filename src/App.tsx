@@ -16,6 +16,7 @@ import { SanctuaryModal } from './components/SanctuaryModal';
 import { GameOverModal, PauseModal, SettingsModal } from './components/SystemModals';
 import { TitleScreen } from './components/TitleScreen';
 import { ACHIEVEMENTS } from './game/data/achievements';
+import { preloadCinematicArtworks } from './game/data/cinematicAssets';
 import { getChapterForFloor, type CinematicDef, type TowerWhisperDef } from './game/data/lore';
 import { phaserBridge, type LevelUpOfferPayload } from './game/phaser/PhaserBridge';
 import { PhaserCanvas } from './game/phaser/PhaserCanvas';
@@ -38,6 +39,7 @@ import {
   syncCloudSave,
   updatePlayerProfile,
 } from './game/systems/cloudSaveService';
+import { normalizeLootFilterMode } from './game/systems/equipmentManager';
 import {
   createDefaultSave,
   loadSaveData,
@@ -918,13 +920,12 @@ export default function App() {
           if (hintEval.hint) {
             showLootHint(hintEval.hint);
           }
-        }
-
-        if (shouldShowRareLootToast(item.rarity)) {
-          enqueueLootToast({
-            item,
-            durationMs: getLootToastDurationMs(item.rarity),
-          });
+          if (shouldShowRareLootToast(item.rarity)) {
+            enqueueLootToast({
+              item,
+              durationMs: getLootToastDurationMs(item.rarity),
+            });
+          }
         }
       },
       onGearEquipped: () => {
@@ -1280,6 +1281,11 @@ export default function App() {
     [updateSave]
   );
 
+  // Warm up cinematic paintings in background so transitions never wait on image decoding
+  useEffect(() => {
+    void preloadCinematicArtworks();
+  }, []);
+
   const handleUpdateSettings = useCallback(
     (nextSettings: SettingsData) => {
       updateSave((prev) => ({ ...prev, settings: nextSettings }), 'debounced');
@@ -1507,6 +1513,10 @@ export default function App() {
         <CharacterOverlay
           hud={hud}
           initialTab={characterTab}
+          lootFilterMode={normalizeLootFilterMode(save.settings.lootFilterMode)}
+          onChangeLootFilterMode={(mode) =>
+            handleUpdateSettings({ ...save.settings, lootFilterMode: mode })
+          }
           unseenItemIds={unseenItemIds}
           onViewedInventory={markInventoryViewed}
           onClose={resumePlaying}

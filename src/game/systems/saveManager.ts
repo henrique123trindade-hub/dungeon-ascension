@@ -11,6 +11,7 @@ import type {
   SkillId,
   SynergyId,
 } from '../types';
+import { normalizeLootFilterMode } from './equipmentManager';
 import { createDefaultNarrativeProgress, validateNarrativeProgress } from './narrativeManager';
 
 export const SAVE_STORAGE_KEY = 'dungeon_ascension_save_v1';
@@ -31,6 +32,7 @@ export function createDefaultSettings(): SettingsData {
     dashCastMode: 'quick_indicator',
     skillCastModes: {},
     skipRepeatedTransitions: false,
+    lootFilterMode: 'normal',
   };
 }
 
@@ -142,6 +144,7 @@ export function validateAndMigrateSave(raw: unknown): SaveData {
     dashCastMode: isCastMode(setRaw.dashCastMode) ? setRaw.dashCastMode : 'quick_indicator',
     skillCastModes,
     skipRepeatedTransitions: typeof setRaw.skipRepeatedTransitions === 'boolean' ? setRaw.skipRepeatedTransitions : false,
+    lootFilterMode: normalizeLootFilterMode(setRaw.lootFilterMode),
   };
 
   const redeemedCodes = Array.isArray(obj.redeemedCodes)

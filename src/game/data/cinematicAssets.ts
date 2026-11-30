@@ -71,3 +71,83 @@ export const CINEMATIC_ARTWORKS: Record<CinematicArtworkKey, CinematicArtworkAss
     focalPoint: '48% 40%',
   },
 };
+
+export const ALL_CINEMATIC_ARTWORK_KEYS: CinematicArtworkKey[] = Object.keys(
+  CINEMATIC_ARTWORKS
+) as CinematicArtworkKey[];
+
+const decodedArtworkImages = new Map<CinematicArtworkKey, HTMLImageElement>();
+const inflightPreloads = new Map<CinematicArtworkKey, Promise<boolean>>();
+
+export function isCinematicArtworkReady(key: CinematicArtworkKey): boolean {
+  const cached = decodedArtworkImages.get(key);
+  return Boolean(cached && cached.complete && cached.naturalWidth > 0);
+}
+
+/**
+ * Fetches and decodes a cinematic artwork into an in-memory HTMLImageElement cache
+ * so scene transitions never wait on network/decode or flash solid backgrounds.
+ */
+export function preloadCinematicArtwork(key: CinematicArtworkKey): Promise<boolean> {
+  if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    return Promise.resolve(false);
+  }
+  if (isCinematicArtworkReady(key)) {
+    return Promise.resolve(true);
+  }
+  const existing = inflightPreloads.get(key);
+  if (existing) {
+    return existing;
+  }
+
+  const asset = CINEMATIC_ARTWORKS[key];
+  const promise = new Promise<boolean>((resolve) => {
+    const img = new Image();
+    img.decoding = 'async';
+    img.referrerPolicy = 'no-referrer';
+
+    const finish = (ok: boolean) => {
+      if (ok && img.naturalWidth > 0) {
+        decodedArtworkImages.set(key, img);
+      }
+      inflightPreloads.delete(key);
+      resolve(ok);
+    };
+
+    img.onload = () => {
+      if (typeof img.decode === 'function') {
+        img
+          .decode()
+          .then(() => finish(true))
+          .catch(() => finish(img.naturalWidth > 0));
+      } else {
+        finish(img.naturalWidth > 0);
+      }
+    };
+
+    img.onerror = () => finish(false);
+    img.src = asset.src;
+
+    if (img.complete && img.naturalWidth > 0) {
+      if (typeof img.decode === 'function') {
+        img
+          .decode()
+          .then(() => finish(true))
+          .catch(() => finish(true));
+      } else {
+        finish(true);
+      }
+    }
+  });
+
+  inflightPreloads.set(key, promise);
+  return promise;
+}
+
+export function preloadCinematicArtworks(
+  keys: CinematicArtworkKey[] = ALL_CINEMATIC_ARTWORK_KEYS
+): Promise<boolean[]> {
+  const unique = Array.from(new Set(keys));
+  return Promise.all(unique.map((k) => preloadCinematicArtwork(k)));
+}
+

@@ -133,6 +133,41 @@ class AudioEngine {
     osc.stop(now + opts.duration + 0.02);
   }
 
+  private playNoise(duration: number, gain: number, cutoffFreq = 800, delay = 0) {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    try {
+      const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * duration));
+      const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < sampleCount; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(cutoffFreq, ctx.currentTime + delay);
+
+      const g = ctx.createGain();
+      const now = ctx.currentTime + delay;
+      const peak = this.gainLevel(gain);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(peak, now + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(ctx.destination);
+      src.start(now);
+      src.stop(now + duration + 0.02);
+    } catch {
+      // Ignore in headless audio environments
+    }
+  }
+
   public playAttack(style: 'melee' | 'dagger' | 'arcane' | 'bow' | 'banana' | 'ball_blue' | 'ball_red') {
     if (style === 'melee') {
       this.playTone({

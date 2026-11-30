@@ -284,6 +284,9 @@ export interface EquipmentItem {
     value: number;
   };
   sellValue: number;
+  favorite?: boolean;
+  protected?: boolean;
+  exclusive?: boolean;
 }
 
 export interface PermanentUpgrades {
@@ -297,6 +300,7 @@ export interface PermanentUpgrades {
 }
 
 export type CastMode = 'normal' | 'quick' | 'quick_indicator';
+export type LootFilterMode = 'normal' | 'smart' | 'auto_sell';
 
 export interface SettingsData {
   masterVolume: number;
@@ -312,6 +316,7 @@ export interface SettingsData {
   dashCastMode: CastMode;
   skillCastModes: Partial<Record<SkillId, CastMode>>;
   skipRepeatedTransitions?: boolean;
+  lootFilterMode?: LootFilterMode;
 }
 
 export interface NarrativeProgress {
@@ -566,6 +571,11 @@ export interface RunHUDSnapshot {
   activeCastSlot: number | null; // 0..3 for Q/E/R/F, -1 for Dash, null when idle
   autoAttackEnabled: boolean;
   chaosModifier?: string | null;
+  autoSellSummary?: {
+    count: number;
+    gold: number;
+    lastSoldAt: number;
+  };
 }
 
 export interface RunSummarySnapshot {

@@ -39,10 +39,10 @@ test('Dirty Dozen #6-#7: atomic username ownership proof via getAfter and immuta
 });
 
 test('Dirty Dozen #8-#12: versioned anti-overwrite saves, monotonic stats, immutable redemptions/runs, and server timestamps', () => {
-  assert.match(rulesContent, /incoming\(\)\.saveVersion >= existing\(\)\.saveVersion/);
-  assert.match(rulesContent, /incoming\(\)\.bestFloor >= existing\(\)\.bestFloor/);
-  assert.match(rulesContent, /incoming\(\)\.redeemedCodes\.hasAll\(existing\(\)\.redeemedCodes\)/);
-  assert.match(rulesContent, /incoming\(\)\.unlockedSecretClasses\.hasAll\(existing\(\)\.unlockedSecretClasses\)/);
+  assert.match(rulesContent, /(incoming\(\)|inc)\.saveVersion >= (existing\(\)|prev)\.saveVersion/);
+  assert.match(rulesContent, /(incoming\(\)|inc)\.bestFloor >= (existing\(\)|prev)\.bestFloor/);
+  assert.match(rulesContent, /(incoming\(\)|inc)\.redeemedCodes\.hasAll\((existing\(\)|prev)\.redeemedCodes\)/);
+  assert.match(rulesContent, /(incoming\(\)|inc)\.unlockedSecretClasses\.hasAll\((existing\(\)|prev)\.unlockedSecretClasses\)/);
   assert.match(rulesContent, /match \/redemptions\/\{codeId\}[\s\S]*?allow update, delete:\s*if false;/);
   assert.match(rulesContent, /match \/runs\/\{runId\}[\s\S]*?allow update, delete:\s*if false;/);
   assert.match(rulesContent, /== request\.time/);
@@ -59,10 +59,12 @@ test('Every Firestore collection in firebase-blueprint.json is secured in firest
   assert.ok(rulesContent.includes('match /usernames/{usernameLower}'));
 });
 
-test('Narrative progression schema is strictly validated in firestore.rules and present in blueprint', () => {
+test('Narrative progression and loot filter schema are strictly validated in firestore.rules and present in blueprint', () => {
   assert.match(rulesContent, /function isValidNarrativeProgress\(n\)/);
   assert.match(rulesContent, /isValidNarrativeProgress\(data\.narrative\)/);
   assert.ok(rulesContent.includes("'skipRepeatedTransitions'"));
+  assert.ok(rulesContent.includes("'lootFilterMode'"));
+  assert.match(rulesContent, /s\.lootFilterMode in \['normal', 'smart', 'auto_sell'\]/);
   const saveEntity = blueprint.entities['PlayerCloudSave'] as { properties?: Record<string, unknown> } | undefined;
   assert.ok(saveEntity?.properties && 'narrative' in saveEntity.properties);
 });

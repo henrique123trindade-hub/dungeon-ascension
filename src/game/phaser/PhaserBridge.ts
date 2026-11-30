@@ -67,6 +67,9 @@ export interface DungeonController {
   unequipSlot: (slot: EquipmentSlot) => void;
   upgradeItem: (itemId: string) => boolean;
   sellItem: (itemId: string) => void;
+  sellInferiorItems: () => { count: number; gold: number };
+  toggleItemFavorite: (itemId: string) => void;
+  toggleItemProtected: (itemId: string) => void;
   discardItem: (itemId: string) => void;
   assignSkillToSlot: (skillId: SkillId, slotIndex: number) => void;
   castSkillSlot: (slotIndex: number) => void;
@@ -81,7 +84,8 @@ export interface DungeonController {
   getCurrentHud: () => RunHUDSnapshot | null;
   debugGrantXp?: (amount: number) => void;
   debugJumpToFloor?: (floor: number) => void;
-  debugSpawnLoot?: (rarity: Rarity, offsetX?: number, offsetY?: number) => void;
+  debugSpawnLoot?: (rarity: Rarity, offsetX?: number, offsetY?: number, slot?: EquipmentSlot) => void;
+  debugGetGroundGearCount?: () => number;
   getLootGlowStats?: () => {
     activeEmitters: number;
     activeParticles: number;

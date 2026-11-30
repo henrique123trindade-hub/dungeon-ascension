@@ -37,6 +37,7 @@ import {
   createResetSavePreservingSecrets,
   validateUsername,
 } from './accountLogic';
+import { normalizeLootFilterMode } from './equipmentManager';
 import { createDefaultSave, validateAndMigrateSave } from './saveManager';
 import { mergeNarrativeProgress } from './narrativeManager';
 import { applyValidatedSecretCode, redeemSecretCode, type RedeemCodeResult } from './secretCodeManager';
@@ -320,6 +321,7 @@ function buildSaveDocPayload(
       dashCastMode: s.settings.dashCastMode,
       skillCastModes: sanitizeSkillCastModes(s.settings.skillCastModes),
       skipRepeatedTransitions: Boolean(s.settings.skipRepeatedTransitions),
+      lootFilterMode: normalizeLootFilterMode(s.settings.lootFilterMode),
     },
     narrative: {
       introSeen: Boolean(s.narrative.introSeen),

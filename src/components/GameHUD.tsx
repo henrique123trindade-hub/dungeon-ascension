@@ -468,6 +468,15 @@ export function GameHUD({
               {hud.chaosModifier && (
                 <div className="text-[11px] text-[#38bdf8] mt-1 font-medium">{hud.chaosModifier}</div>
               )}
+              {hud.autoSellSummary && hud.autoSellSummary.count > 0 && (
+                <div
+                  data-testid="hud-autosell-summary"
+                  className="text-[10px] font-mono-num text-[#e2c67c]/90 mt-1 tracking-wide"
+                >
+                  Venda auto: {hud.autoSellSummary.count}{' '}
+                  {hud.autoSellSummary.count === 1 ? 'item' : 'itens'} · +{hud.autoSellSummary.gold}g
+                </div>
+              )}
             </div>
           </div>
 
