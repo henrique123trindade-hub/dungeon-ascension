@@ -273,7 +273,8 @@
           "type": "array"
         },
         "settings": {
-          "type": "object"
+          "type": "object",
+          "description": "Player audio (masterVolume, sfxVolume, muted, ambientMuted), graphics, controls, cast mode, transition skip, and lootFilterMode preferences."
         },
         "narrative": {
           "type": "object",

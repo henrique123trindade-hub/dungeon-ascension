@@ -306,32 +306,50 @@ export function LevelUpModal({
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 text-xs font-mono-num">
-                      <span className="font-bold uppercase tracking-[0.16em]" style={{ color: meta.color }}>
-                        ◆ {meta.label}
-                      </span>
-                      <span className="px-1.5 py-0.5 bg-[#0a0810] border border-[#c99a45]/45 text-[#f7de9c] text-[10px] font-bold">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="font-bold uppercase tracking-[0.16em]" style={{ color: meta.color }}>
+                          ◆ {meta.label}
+                        </span>
+                        {opt.evolvedName && (
+                          <span className="px-1.5 py-0.5 bg-[#311352] border border-[#e879f9]/65 text-[#fae8ff] text-[9px] font-bold uppercase tracking-[0.14em]">
+                            Evolução
+                          </span>
+                        )}
+                      </div>
+                      <span className="px-1.5 py-0.5 bg-[#0a0810] border border-[#c99a45]/45 text-[#f7de9c] text-[10px] font-bold shrink-0">
                         {idx + 1}
                       </span>
                     </div>
 
-                    <div className="mt-4 flex items-center gap-3">
-                      <div
-                        className="rpg-chamfer-sm p-[1.5px] shrink-0"
-                        style={{ background: `linear-gradient(180deg, #f7de9c, ${meta.color})` }}
-                      >
+                    <div className="mt-4 flex items-center gap-3.5">
+                      {opt.skillId ? (
+                        <SkillIcon
+                          skillId={opt.skillId}
+                          level={opt.nextSkillLevel ?? 1}
+                          rarity={opt.rarity}
+                          hasSynergy={Boolean(opt.synergyHint)}
+                          framed
+                          ready
+                          showTierPips
+                          className="w-14 h-14"
+                        />
+                      ) : (
                         <div
-                          className="rpg-chamfer-sm w-12 h-12 bg-[#0e0b16] flex items-center justify-center"
-                          style={{ color: skillDef ? skillDef.color : meta.color }}
+                          className="rpg-chamfer-sm p-[1.5px] shrink-0"
+                          style={{ background: `linear-gradient(180deg, #f7de9c, ${meta.color})` }}
                         >
-                          {opt.skillId ? (
-                            <SkillIcon skillId={opt.skillId} className="w-7 h-7" />
-                          ) : opt.kind === 'multiplier' ? (
-                            <SparkleRuneIcon className="w-6 h-6" />
-                          ) : (
-                            <PowerUpArrowIcon className="w-6 h-6" />
-                          )}
+                          <div
+                            className="rpg-chamfer-sm w-14 h-14 bg-[#0e0b16] flex items-center justify-center"
+                            style={{ color: skillDef ? skillDef.color : meta.color }}
+                          >
+                            {opt.kind === 'multiplier' ? (
+                              <SparkleRuneIcon className="w-7 h-7" />
+                            ) : (
+                              <PowerUpArrowIcon className="w-7 h-7" />
+                            )}
+                          </div>
                         </div>
-                      </div>
+                      )}
                       <div className="min-w-0">
                         <div className="font-display font-bold text-base text-[#f7e7c1] leading-snug">
                           {opt.title}

@@ -20,6 +20,7 @@ import {
   RefreshSigilIcon,
   SettingsIcon,
   ShopIcon,
+  SkillIcon,
   SkullBossIcon,
 } from './Icons';
 import {
@@ -133,14 +134,35 @@ export function GameOverModal({
           Andar {summary.floor} · {summary.biomeName}
         </p>
 
-        {summary.isNewFloorRecord && (
+        {summary.isTestMode && (
+          <div
+            data-testid="gameover-test-mode-banner"
+            className="mt-3 px-3.5 py-2.5 bg-[#2a1019] border border-[#f43f5e]/60 text-xs text-[#fda4af]"
+          >
+            <div className="font-display font-bold tracking-wider uppercase text-[#fecdd3]">
+              PARTIDA DE TESTE
+            </div>
+            <div className="mt-0.5 text-[11px] text-[#fda4af]/90">
+              Resultados ignorados no Ranking Global e no progresso legítimo da conta.
+            </div>
+          </div>
+        )}
+
+        {!summary.isTestMode && summary.isNewFloorRecord && (
           <RpgPanel bezel="gold" chamfer="xs" className="mt-3" innerClassName="px-3.5 py-2 text-xs font-mono-num font-bold text-[#f7de9c]">
             ◆ Novo Recorde Pessoal de Andar Alcançado!
           </RpgPanel>
         )}
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mt-4">
-          <RpgStatPlate label="Andar Alcançado" value={`${summary.floor} / Rec. ${Math.max(bestFloor, summary.floor)}`} />
+          <RpgStatPlate
+            label="Andar Alcançado"
+            value={
+              summary.isTestMode
+                ? `${summary.floor} (Teste)`
+                : `${summary.floor} / Rec. ${Math.max(bestFloor, summary.floor)}`
+            }
+          />
           <RpgStatPlate label="Nível Final" value={`${summary.level}`} />
           <RpgStatPlate label="Inimigos Abatidos" value={`${summary.kills}`} />
           <RpgStatPlate label="Chefes Derrotados" value={`${summary.bossesKilled}`} />
@@ -149,9 +171,12 @@ export function GameOverModal({
             value={`${Math.floor(summary.durationSec / 60)}m ${summary.durationSec % 60}s`}
           />
           <RpgPanel bezel="arcane" chamfer="xs" innerClassName="px-3 py-2.5">
-            <div className="text-[10px] uppercase tracking-[0.14em] text-[#d8b4fe]">Cristais Mantidos</div>
+            <div className="text-[10px] uppercase tracking-[0.14em] text-[#d8b4fe]">
+              {summary.isTestMode ? 'Cristais (Teste)' : 'Cristais Mantidos'}
+            </div>
             <div className="font-mono-num text-base font-bold text-[#f3d4ff] mt-0.5 inline-flex items-center gap-1">
-              <CrystalIcon className="w-4 h-4" />+{summary.crystalsEarned}
+              <CrystalIcon className="w-4 h-4" />
+              {summary.isTestMode ? '+0' : `+${summary.crystalsEarned}`}
             </div>
           </RpgPanel>
         </div>
@@ -487,8 +512,11 @@ export function SettingsModal({
                       key={sk.id}
                       className="flex items-center justify-between gap-2 text-xs py-1.5 border-b border-white/5 last:border-b-0"
                     >
-                      <span className="truncate font-medium" style={{ color: sk.color }}>
-                        {sk.name}
+                      <span className="flex items-center gap-2 min-w-0">
+                        <SkillIcon skillId={sk.id} framed className="w-6 h-6" />
+                        <span className="truncate font-medium" style={{ color: sk.color }}>
+                          {sk.name}
+                        </span>
                       </span>
                       <div className="flex gap-1 shrink-0">
                         {(

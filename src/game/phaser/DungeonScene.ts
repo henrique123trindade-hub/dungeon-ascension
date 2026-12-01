@@ -1,11 +1,27 @@
 import Phaser from 'phaser';
 import { BALANCE_CONFIG } from '../data/balanceConfig';
-import { getBiomeForFloor, getInfiniteModifierForFloor } from '../data/biomes';
-import { getBossForFloor, isBossFloor } from '../data/bosses';
+import { BIOMES, getBiomeForFloor, getInfiniteModifierForFloor } from '../data/biomes';
+import { BOSSES, getBossForFloor, isBossFloor } from '../data/bosses';
 import { CLASSES, getClassEvolution } from '../data/classes';
 import { ELITE_MODIFIER_LIST, ELITE_MODIFIERS, ENEMY_ARCHETYPES, ENEMY_LIST } from '../data/enemies';
 import { getBossDialogue } from '../data/lore';
-import { computeActiveSynergies, getSkillEvolutionTier, SKILLS } from '../data/skills';
+import { computeActiveSynergies, getSkillEvolutionTier, SKILLS, SYNERGIES } from '../data/skills';
+import {
+  applyAdminStatOverrides,
+  createAdminCustomEquipment,
+  createDefaultAdminDebugOverlays,
+  createDefaultAdminFlags,
+  createDefaultAdminStatOverrides,
+  DiagnosticsMetricsTracker,
+  generateRunId,
+  hasActiveStatOverrides,
+  simulateDropProbabilities,
+  type AdminCustomEquipmentSpec,
+  type AdminDebugOverlays,
+  type AdminDiagnosticsSnapshot,
+  type AdminGameplayFlags,
+  type AdminStatOverrides,
+} from '../systems/adminConfig';
 import { audioEngine } from '../systems/audioEngine';
 import {
   calculateAttackDamage,
@@ -81,6 +97,16 @@ import {
   TargetableEnemy,
 } from '../systems/targeting';
 import { DungeonController, phaserBridge } from './PhaserBridge';
+import { SkillVfxManager, type VfxParticleTexture } from './SkillVfxManager';
+import {
+  buildAdHocVfxProfile,
+  getSkillVfxProfile,
+  resolveVfxElementFromTexture,
+  resolveVfxTierFromLevel,
+  type SkillVfxProfile,
+  type VfxElement,
+  type VfxTier,
+} from './skillVfxConfig';
 import { TargetingRenderer } from './TargetingRenderer';
 import { generateAllGameTextures } from './TextureFactory';
 import { computeCameraZoom } from './viewportCamera';
@@ -157,6 +183,9 @@ interface ProjectileEntity {
   appliesSlow?: boolean;
   bonusCrit?: number;
   spinSpeed?: number;
+  vfxElement?: VfxElement;
+  vfxTier?: VfxTier;
+  vfxSkillId?: SkillId;
 }
 
 interface ShadowMinion {
@@ -197,6 +226,8 @@ interface GroundHazard {
   slowFactor?: number;
   triggeredEnemies?: Set<number>;
   lv?: number;
+  vfxElement?: VfxElement;
+  vfxSkillId?: SkillId;
 }
 
 interface PickupEntity {
@@ -401,6 +432,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
   private hazards: GroundHazard[] = [];
   private pickups: PickupEntity[] = [];
   private lootGlowSystem?: LootParticleGlowSystem;
+  private skillVfx?: SkillVfxManager;
   private interactables: InteractableEntity[] = [];
   private particlePool: PooledParticle[] = [];
   private particleCursor = 0;
@@ -418,6 +450,16 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
   private runDamageTaken = 0;
   private runNoDamageFloor10 = false;
   private runIsTestMode = false;
+  private runId = '';
+  private adminFlags: AdminGameplayFlags = createDefaultAdminFlags();
+  private adminStatOverrides: AdminStatOverrides = createDefaultAdminStatOverrides();
+  private adminDebugOverlays: AdminDebugOverlays = createDefaultAdminDebugOverlays();
+  private debugOverlayGraphics?: Phaser.GameObjects.Graphics;
+  private diagnosticsTracker = new DiagnosticsMetricsTracker();
+  private lastFloorLoadMs = 0;
+  private lastFloorSpawnPoints: Array<{ x: number; y: number }> = [];
+  private smoothedFps = 60;
+  private lastFrameDeltaMs = 16.6;
   private savedBestCombo = 0;
   private savedBestSingleHit = 0;
   private announcedFloorRecord = false;
@@ -483,6 +525,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.cameras.main.setBackgroundColor('#0b0a0e');
     this.telegraphGraphics = this.add.graphics().setDepth(45);
     this.beamGraphics = this.add.graphics().setDepth(70);
+    this.debugOverlayGraphics = this.add.graphics().setDepth(95);
     this.targetingRenderer = new TargetingRenderer(this);
     this.input.mouse?.disableContextMenu();
 
@@ -643,7 +686,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
 
   private initPools() {
     this.particlePool = [];
-    for (let i = 0; i < 220; i++) {
+    for (let i = 0; i < 320; i++) {
       const sp = this.add.sprite(-9999, -9999, 'fx_spark').setDepth(75).setVisible(false);
       this.particlePool.push({
         sprite: sp,
@@ -659,6 +702,16 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
 
     this.lootGlowSystem?.destroy();
     this.lootGlowSystem = new LootParticleGlowSystem(this, this.settings.graphicsQuality);
+
+    this.skillVfx = new SkillVfxManager(this, {
+      spawnParticle: (x, y, vx, vy, color, life, scale, texture, drag, blendAdd) => {
+        this.spawnParticle(x, y, vx, vy, color, life, scale, texture, drag, blendAdd);
+      },
+      spawnGroundScorch: (x, y, scale) => {
+        this.spawnGroundScorch(x, y, scale);
+      },
+      getGraphicsQuality: () => this.settings.graphicsQuality,
+    });
 
     this.damageTextPool = [];
     for (let i = 0; i < 48; i++) {
@@ -747,6 +800,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.clearOrbitals();
     this.telegraphGraphics?.clear();
     this.beamGraphics?.clear();
+    this.debugOverlayGraphics?.clear();
     this.targetingRenderer?.clear();
     this.autoTargetId = null;
     this.lastAutoTarget = null;
@@ -763,7 +817,11 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     return this.lastHudSnapshot;
   }
 
-  public startNewRun(classId: ClassId, save: SaveData, options?: { isTestMode?: boolean }) {
+  public startNewRun(
+    classId: ClassId,
+    save: SaveData,
+    options?: { isTestMode?: boolean; runId?: string }
+  ) {
     this.stopRun();
 
     this.classId = classId;
@@ -795,7 +853,14 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.runGoldEarned = 0;
     this.runDamageTaken = 0;
     this.runNoDamageFloor10 = false;
+    this.runId = options?.runId || generateRunId();
     this.runIsTestMode = Boolean(options?.isTestMode);
+    this.adminFlags = createDefaultAdminFlags();
+    this.adminStatOverrides = createDefaultAdminStatOverrides();
+    this.adminDebugOverlays = createDefaultAdminDebugOverlays();
+    this.diagnosticsTracker.reset();
+    this.lastFloorLoadMs = 0;
+    this.lastFloorSpawnPoints = [];
     this.mods = createEmptyModifiers();
     this.skills = {};
     this.activeSlotSkills = [null, null, null, null];
@@ -920,7 +985,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       this.computedStats && !healFull
         ? Phaser.Math.Clamp(this.hp / Math.max(1, this.computedStats.maxHp), 0, 1)
         : 1;
-    this.computedStats = computePlayerStats({
+    const baseComputed = computePlayerStats({
       classId: this.classId,
       level: this.level,
       mods: this.mods,
@@ -936,6 +1001,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       furiaBeiraRioActive: this.furiaBeiraRioTimer > 0,
       hpRatio,
     });
+    this.computedStats = hasActiveStatOverrides(this.adminStatOverrides)
+      ? applyAdminStatOverrides(baseComputed, this.adminStatOverrides)
+      : baseComputed;
     if (healFull) {
       this.hp = this.computedStats.maxHp;
       const shLv = this.skills.divine_shield ?? 0;
@@ -1010,7 +1078,19 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.playerAbyssPullY = 0;
   }
 
+  private resolveActiveBiome(floorNum = this.floor) {
+    if (
+      this.adminFlags.biomeOverride !== null &&
+      this.adminFlags.biomeOverride >= 0 &&
+      this.adminFlags.biomeOverride < BIOMES.length
+    ) {
+      return BIOMES[this.adminFlags.biomeOverride];
+    }
+    return getBiomeForFloor(floorNum);
+  }
+
   private loadFloor(floorNum: number) {
+    const floorLoadStart = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const prevFloor = this.floor;
     this.clearFloorEntities();
     this.floor = floorNum;
@@ -1023,7 +1103,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.cursedFloorMult = 1;
     this.floorHasChaosSeal = false;
 
-    const biome = getBiomeForFloor(floorNum);
+    const biome = this.resolveActiveBiome(floorNum);
     const bossDef = getBossForFloor(floorNum);
     const isBoss = isBossFloor(floorNum);
     const infMod = getInfiniteModifierForFloor(floorNum);
@@ -1049,6 +1129,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.roomHeight = layout.roomHeight;
     this.portalPos = layout.portalPos;
     this.pillarsLayout = layout.pillars;
+    this.lastFloorSpawnPoints = layout.enemySpawns.map((pt) => ({ x: pt.x, y: pt.y }));
 
     this.physics.world.setBounds(
       layout.tileSize,
@@ -1235,6 +1316,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       this.triggerWaveSpawn(0, true, layout.enemySpawns);
       this.spawnRoomInteractables(floorNum, layout);
     }
+
+    const floorLoadEnd = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    this.lastFloorLoadMs = Number(Math.max(0.1, floorLoadEnd - floorLoadStart).toFixed(2));
 
     // Biome milestone banner every 10 floors (11, 21, 31...)
     if (floorNum > 1 && floorNum % 10 === 1) {
@@ -1434,8 +1518,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     const scale = getEnemyScaling(this.floor, this.ascensionLevel);
     const eMod = eliteMod ? ELITE_MODIFIERS[eliteMod] : null;
 
-    const maxHp = Math.round(def.baseHp * scale.hpScale * (eMod ? eMod.hpMult : 1) * extraMult);
-    const damage = Math.round(def.baseDamage * scale.damageScale * (eMod ? eMod.damageMult : 1) * extraMult);
+    const diffMult = this.adminFlags.difficultyMult;
+    const maxHp = Math.max(1, Math.round(def.baseHp * scale.hpScale * (eMod ? eMod.hpMult : 1) * extraMult * diffMult));
+    const damage = Math.max(1, Math.round(def.baseDamage * scale.damageScale * (eMod ? eMod.damageMult : 1) * extraMult * diffMult));
     const speed = Math.min(285, def.speed * scale.speedScale * (eMod ? eMod.speedMult : 1));
     const radius = eMod ? Math.round(def.radius * 1.18) : def.radius;
     const baseScale = eMod ? 0.74 : 0.6;
@@ -1530,8 +1615,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
   private spawnBoss(bossDef: BossDef, x: number, y: number) {
     const scale = getEnemyScaling(this.floor, this.ascensionLevel);
     const bc = BALANCE_CONFIG.bosses;
-    const maxHp = Math.round(bc.baseHpAnchor * bossDef.hpMultiplier * scale.hpScale);
-    const damage = Math.round(bc.baseDamageAnchor * bossDef.damageMultiplier * scale.damageScale);
+    const diffMult = this.adminFlags.difficultyMult;
+    const maxHp = Math.max(1, Math.round(bc.baseHpAnchor * bossDef.hpMultiplier * scale.hpScale * diffMult));
+    const damage = Math.max(1, Math.round(bc.baseDamageAnchor * bossDef.damageMultiplier * scale.damageScale * diffMult));
     const baseScale = bossDef.isMegaBoss ? 0.78 : 0.72;
 
     const sprite = this.physics.add
@@ -1606,12 +1692,20 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
 
   public update(_time: number, delta: number) {
     if (!this.isActiveRun) return;
+    this.lastFrameDeltaMs = delta;
+    if (delta > 0 && delta < 500) {
+      const instFps = 1000 / delta;
+      this.smoothedFps = this.smoothedFps * 0.9 + instFps * 0.1;
+    }
     const rawDt = Math.min(delta / 1000, 0.05);
 
     // Visual-only updates (camera shake, hit flashes) continue ticking even during hitstop
     this.updateCameraShake(rawDt);
 
-    if (this.isPaused || this.isEndingRun) return;
+    if (this.isPaused || this.isEndingRun) {
+      this.drawAdminDebugOverlays();
+      return;
+    }
 
     if (this.hitstopTimer > 0) {
       this.hitstopTimer = Math.max(0, this.hitstopTimer - rawDt);
@@ -1622,8 +1716,15 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       return;
     }
 
-    const dt = rawDt;
+    const dt = rawDt * this.adminFlags.gameSpeed;
     this.elapsedSec += dt;
+
+    if (this.adminFlags.noCooldowns) {
+      this.dashCooldown = 0;
+      for (const k of Object.keys(this.skillCooldowns) as SkillId[]) {
+        this.skillCooldowns[k] = 0;
+      }
+    }
 
     if (this.recentNoticeTimer > 0) {
       this.recentNoticeTimer -= dt;
@@ -1643,6 +1744,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.updateTimedChallengeAndPortal(dt);
     this.drawTelegraphsAndBeams();
     this.updateTargetingOverlay(dt);
+    this.drawAdminDebugOverlays();
 
     // Living torchlight flicker on dungeon braziers
     if (this.brazierGlows.length > 0) {
@@ -2315,11 +2417,17 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     explosiveRadius: number,
     color: number,
     bonusCrit = 0,
-    spinSpeed = 0
+    spinSpeed = 0,
+    vfxElement?: VfxElement,
+    vfxTier: VfxTier = 1,
+    vfxSkillId?: SkillId
   ) {
+    const resolvedElement = vfxElement ?? resolveVfxElementFromTexture(texture);
+    const visualScale = 1 + (vfxTier - 1) * 0.12;
     const sp = this.physics.add
       .sprite(this.player.x + Math.cos(angle) * 20, this.player.y + Math.sin(angle) * 20, texture)
       .setDepth(60)
+      .setScale(visualScale)
       .setRotation(angle);
     this.projectiles.push({
       sprite: sp,
@@ -2334,6 +2442,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       color,
       bonusCrit,
       spinSpeed,
+      vfxElement: resolvedElement,
+      vfxTier,
+      vfxSkillId,
     });
   }
 
@@ -2403,7 +2514,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       return;
     }
 
-    const cd = Math.max(0.6, def.cooldown * (1 - this.computedStats.cooldownReduction));
+    const cd = this.adminFlags.noCooldowns
+      ? 0
+      : Math.max(0.6, def.cooldown * (1 - this.computedStats.cooldownReduction));
     this.skillCooldowns[skillId] = cd;
     this.reticleRecoil = 1;
 
@@ -2440,8 +2553,11 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       audioEngine.playFaridSkillVoice();
     }
 
+    const vfxProfile = getSkillVfxProfile(skillId, lv, this.activeSynergies, this.settings.graphicsQuality);
+
     switch (skillId) {
       case 'fireball': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'directional');
         const synBonus = this.activeSynergies.includes('fire_tornado') ? 1.25 : 1;
         for (const offset of spec.rayAngles) {
           this.spawnPlayerProjectile(
@@ -2452,12 +2568,18 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
             spec.life,
             spec.pierce,
             spec.explosiveRadius,
-            spec.color
+            spec.color,
+            0,
+            0,
+            vfxProfile.element,
+            vfxProfile.tier,
+            skillId
           );
         }
         break;
       }
       case 'shadow_slash': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'directional');
         for (const offset of spec.rayAngles) {
           this.spawnPlayerProjectile(
             aim + offset,
@@ -2468,16 +2590,30 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
             spec.pierce,
             0,
             spec.color,
-            lv >= 7 ? 0.5 : 0
+            lv >= 7 ? 0.5 : 0,
+            0,
+            vfxProfile.element,
+            vfxProfile.tier,
+            skillId
           );
         }
         if (spec.secondaryAuraRadius > 0) {
-          this.triggerRadialAoE(this.player.x, this.player.y, spec.secondaryAuraRadius, baseDmg * 0.55, 0xe11d48, 0.25);
+          const vampProfile = buildAdHocVfxProfile('blood', vfxProfile.tier, this.settings.graphicsQuality);
+          this.triggerRadialAoE(
+            this.player.x,
+            this.player.y,
+            spec.secondaryAuraRadius,
+            baseDmg * 0.55,
+            0xe11d48,
+            0.25,
+            vampProfile
+          );
         }
         break;
       }
       case 'meteor_shower': {
         // Strikes inside the exact previewed circular impact zone (prioritizing enemies inside zone)
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'targeted');
         const zoneX = evalCast.targetPoint.x;
         const zoneY = evalCast.targetPoint.y;
         const inZone = this.enemies.filter(
@@ -2496,12 +2632,14 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
             tx = zoneX + Math.cos(ang) * dist;
             ty = zoneY + Math.sin(ang) * dist;
           }
+          const delay = 0.42 + i * 0.1;
+          const fallingMeteor = this.skillVfx?.spawnFallingMeteor(tx, ty, delay, vfxProfile);
           this.hazards.push({
             x: tx,
             y: ty,
             radius: spec.subRadius,
-            delay: 0.42 + i * 0.1,
-            maxDelay: 0.42 + i * 0.1,
+            delay,
+            maxDelay: delay,
             fromPlayer: true,
             damage: baseDmg,
             color: spec.color,
@@ -2509,24 +2647,36 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
             duration: 0,
             tickTimer: 0,
             triggered: false,
+            sprite: fallingMeteor,
+            lv,
+            vfxElement: 'fire',
+            vfxSkillId: 'meteor_shower',
           });
         }
         break;
       }
       case 'chain_lightning': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'directional');
         const glacialSyn = this.activeSynergies.includes('glacial_storm');
         let curX = this.player.x;
         let curY = this.player.y;
         for (const node of evalCast.chainPath) {
           const target = this.enemies.find((e) => e.id === node.id && !e.dying);
           if (!target) continue;
-          this.drawLightningArc(curX, curY, target.sprite.x, target.sprite.y, spec.color);
+          if (this.skillVfx) {
+            this.skillVfx.playLightningChain(curX, curY, target.sprite.x, target.sprite.y, vfxProfile);
+          } else {
+            this.drawLightningArc(curX, curY, target.sprite.x, target.sprite.y, spec.color);
+          }
           const dmg = target.freezeTimer > 0 && glacialSyn ? baseDmg * 1.4 : baseDmg;
           this.damageEnemy(
             target,
             dmg,
             Phaser.Math.Angle.Between(curX, curY, target.sprite.x, target.sprite.y),
-            false
+            false,
+            0,
+            glacialSyn ? 'ice' : 'lightning',
+            vfxProfile.tier
           );
           if (glacialSyn) {
             target.freezeTimer = Math.max(target.freezeTimer, 1.8);
@@ -2537,6 +2687,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         break;
       }
       case 'shadow_summon': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'targeted');
         const legionSyn = this.activeSynergies.includes('assassin_legion');
         const cap = 10;
         for (let i = 0; i < spec.count && this.minions.length < cap; i++) {
@@ -2545,6 +2696,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
           const my = this.player.y + Math.sin(ang) * spec.subRadius;
           const sp = this.add.sprite(mx, my, 'minion_shadow').setDepth(52);
           if (legionSyn) sp.setTint(0xc084fc);
+          this.skillVfx?.playImpactExplosion(mx, my, 36, vfxProfile, { leaveScorch: false });
           this.minions.push({
             sprite: sp,
             x: mx,
@@ -2560,10 +2712,12 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         break;
       }
       case 'arcane_blast': {
-        this.triggerRadialAoE(this.player.x, this.player.y, spec.radius, baseDmg, spec.color, 0);
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'radial');
+        this.triggerRadialAoE(this.player.x, this.player.y, spec.radius, baseDmg, spec.color, 0, vfxProfile);
         if (lv >= 7) {
           for (const p of this.projectiles) {
             if (!p.fromPlayer && Phaser.Math.Distance.Between(this.player.x, this.player.y, p.sprite.x, p.sprite.y) <= spec.radius) {
+              this.spawnBurst(p.sprite.x, p.sprite.y, 0x38bdf8, 5, 110);
               p.life = 0;
             }
           }
@@ -2572,8 +2726,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         break;
       }
       case 'time_freeze': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'radial');
         const freezeDur = lv >= 4 ? 3.2 : 2.3;
-        this.triggerRadialAoE(this.player.x, this.player.y, spec.radius, baseDmg, spec.color, 0);
+        this.triggerRadialAoE(this.player.x, this.player.y, spec.radius, baseDmg, spec.color, 0, vfxProfile);
         for (const e of this.enemies) {
           if (e.dying) continue;
           if (Phaser.Math.Distance.Between(this.player.x, this.player.y, e.sprite.x, e.sprite.y) <= spec.radius + e.radius) {
@@ -2583,6 +2738,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         break;
       }
       case 'black_hole': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'targeted');
         this.hazards.push({
           x: evalCast.targetPoint.x,
           y: evalCast.targetPoint.y,
@@ -2596,22 +2752,40 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
           duration: lv >= 4 ? 4.0 : 3.2,
           tickTimer: 0.25,
           triggered: true,
+          lv,
+          vfxElement: 'gravity',
+          vfxSkillId: 'black_hole',
         });
         break;
       }
       case 'celestial_bolt': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'targeted');
         for (const dtNode of evalCast.directedTargets) {
           const target = this.enemies.find((e) => e.id === dtNode.id && !e.dying);
           if (!target) continue;
-          this.drawLightningArc(target.sprite.x, target.sprite.y - 260, target.sprite.x, target.sprite.y, spec.color);
-          this.triggerRadialAoE(
-            target.sprite.x,
-            target.sprite.y,
-            spec.radius,
-            baseDmg * (lv >= 4 && target.bossDef ? 1.35 : 1),
-            spec.color,
-            0
-          );
+          if (this.skillVfx) {
+            this.skillVfx.playCelestialPillar(target.sprite.x, target.sprite.y, spec.radius, vfxProfile);
+            this.triggerRadialAoE(
+              target.sprite.x,
+              target.sprite.y,
+              spec.radius,
+              baseDmg * (lv >= 4 && target.bossDef ? 1.35 : 1),
+              spec.color,
+              0,
+              vfxProfile,
+              { skipVisual: true }
+            );
+          } else {
+            this.drawLightningArc(target.sprite.x, target.sprite.y - 260, target.sprite.x, target.sprite.y, spec.color);
+            this.triggerRadialAoE(
+              target.sprite.x,
+              target.sprite.y,
+              spec.radius,
+              baseDmg * (lv >= 4 && target.bossDef ? 1.35 : 1),
+              spec.color,
+              0
+            );
+          }
         }
         break;
       }
@@ -2619,11 +2793,12 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         this.furyTimer = lv >= 4 ? 6.5 : 5.0;
         this.recomputeStats(false);
         this.shakeTrauma = Math.max(this.shakeTrauma, 0.3);
-        this.spawnBurst(this.player.x, this.player.y, spec.color, 18, 160);
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'buff');
         this.pushNotice('FÚRIA DEMONÍACA ATIVADA!', 'crimson');
         break;
       }
       case 'banana_bomb': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'directional');
         for (const offset of spec.rayAngles) {
           this.spawnPlayerProjectile(
             aim + offset,
@@ -2635,12 +2810,16 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
             spec.explosiveRadius,
             spec.color,
             lv >= 7 ? 0.35 : 0,
-            16
+            16,
+            vfxProfile.element,
+            vfxProfile.tier,
+            skillId
           );
         }
         break;
       }
       case 'banana_peel': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'targeted');
         const zoneX = evalCast.targetPoint.x;
         const zoneY = evalCast.targetPoint.y;
         const peelDuration = lv >= 4 ? 11.0 : 8.5;
@@ -2682,6 +2861,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
             sprite: peelSprite,
             slowFactor,
             triggeredEnemies: new Set<number>(),
+            lv,
+            vfxElement: 'primate',
+            vfxSkillId: 'banana_peel',
           });
         }
         break;
@@ -2690,11 +2872,12 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         this.primateFuryTimer = lv >= 7 ? 8.0 : lv >= 4 ? 6.5 : 5.0;
         this.recomputeStats(false);
         this.shakeTrauma = Math.max(this.shakeTrauma, 0.28);
-        this.spawnBurst(this.player.x, this.player.y, 0xfacc15, 22, 175);
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'buff');
         this.pushNotice('FÚRIA PRIMATA ATIVADA!', 'gold');
         break;
       }
       case 'banana_rain': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'targeted');
         const zoneX = evalCast.targetPoint.x;
         const zoneY = evalCast.targetPoint.y;
         const inZone = this.enemies.filter(
@@ -2747,11 +2930,15 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
             tickTimer: 0,
             triggered: false,
             sprite: fallingSprite,
+            lv,
+            vfxElement: 'primate',
+            vfxSkillId: 'banana_rain',
           });
         }
         break;
       }
       case 'chute_tricolor': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'directional');
         for (const offset of spec.rayAngles) {
           this.spawnPlayerProjectile(
             aim + offset,
@@ -2763,7 +2950,10 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
             0,
             spec.color,
             lv >= 7 ? 0.3 : 0,
-            15
+            15,
+            vfxProfile.element,
+            vfxProfile.tier,
+            skillId
           );
         }
         this.shakeTrauma = Math.max(this.shakeTrauma, 0.22);
@@ -2777,19 +2967,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         this.immortalShieldAmount += grant;
         this.immortalShieldTimer = Math.max(this.immortalShieldTimer, shieldDur);
 
-        this.spawnBurst(this.player.x, this.player.y, 0x38bdf8, 22, 165);
-        const shieldPulse = this.add
-          .circle(this.player.x, this.player.y, 20, 0x0ea5e9, 0.22)
-          .setStrokeStyle(2.8, 0x7dd3fc, 0.92)
-          .setDepth(64);
-        this.tweens.add({
-          targets: shieldPulse,
-          scale: 3.1,
-          alpha: 0,
-          duration: 320,
-          ease: 'Cubic.Out',
-          onComplete: () => shieldPulse.destroy(),
-        });
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'buff');
 
         if (lv >= 4) {
           for (const e of this.enemies) {
@@ -2808,21 +2986,10 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         break;
       }
       case 'avalanche_tricolor': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'radial');
         const triggerAvalancheWave = (dmgMult: number, pushScale: number) => {
           const r = spec.radius;
-          this.triggerRadialAoE(this.player.x, this.player.y, r, baseDmg * dmgMult, 0x0ea5e9, 0);
-          const waveRing = this.add
-            .circle(this.player.x, this.player.y, 18, 0x0ea5e9, 0.16)
-            .setStrokeStyle(3.2, 0xf8fafc, 0.9)
-            .setDepth(63);
-          this.tweens.add({
-            targets: waveRing,
-            scale: Math.max(2, r / 18),
-            alpha: 0,
-            duration: 340,
-            ease: 'Cubic.Out',
-            onComplete: () => waveRing.destroy(),
-          });
+          this.triggerRadialAoE(this.player.x, this.player.y, r, baseDmg * dmgMult, 0x0ea5e9, 0, vfxProfile);
           const baseForce = (lv >= 7 ? 470 : lv >= 4 ? 410 : 350) * pushScale;
           for (const e of this.enemies) {
             if (e.dying) continue;
@@ -2851,6 +3018,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         break;
       }
       case 'gloria_imortal': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'targeted');
         const zoneX = evalCast.targetPoint.x;
         const zoneY = evalCast.targetPoint.y;
         const inZone = this.enemies.filter(
@@ -2903,11 +3071,15 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
             tickTimer: 0,
             triggered: false,
             sprite: fallingBall,
+            lv,
+            vfxElement: 'tricolor',
+            vfxSkillId: 'gloria_imortal',
           });
         }
         break;
       }
       case 'chute_colorado': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'directional');
         for (const offset of spec.rayAngles) {
           this.spawnPlayerProjectile(
             aim + offset,
@@ -2919,7 +3091,10 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
             spec.explosiveRadius,
             spec.color,
             lv >= 7 ? 0.3 : 0,
-            15
+            15,
+            vfxProfile.element,
+            vfxProfile.tier,
+            skillId
           );
         }
         this.shakeTrauma = Math.max(this.shakeTrauma, 0.22);
@@ -2928,21 +3103,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       case 'muralha_colorada': {
         this.muralhaTimer = lv >= 7 ? 8.5 : lv >= 4 ? 7.0 : 5.5;
         this.recomputeStats(false);
-        this.spawnBurst(this.player.x, this.player.y, 0xef4444, 22, 165);
-        const wallPulse = this.add
-          .circle(this.player.x, this.player.y, 20, 0xdc2626, 0.22)
-          .setStrokeStyle(3, 0xf8fafc, 0.9)
-          .setDepth(64);
-        this.tweens.add({
-          targets: wallPulse,
-          scale: 3.0,
-          alpha: 0,
-          duration: 300,
-          ease: 'Cubic.Out',
-          onComplete: () => wallPulse.destroy(),
-        });
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'buff');
         if (lv >= 4) {
-          this.triggerRadialAoE(this.player.x, this.player.y, 130, baseDmg, 0xef4444, 0);
+          this.triggerRadialAoE(this.player.x, this.player.y, 130, baseDmg, 0xef4444, 0, vfxProfile);
         }
         this.pushNotice('MURALHA COLORADA ATIVADA!', 'crimson');
         break;
@@ -2951,16 +3114,16 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         this.furiaBeiraRioTimer = lv >= 7 ? 8.5 : lv >= 4 ? 7.0 : 5.5;
         this.recomputeStats(false);
         this.shakeTrauma = Math.max(this.shakeTrauma, 0.3);
-        this.spawnBurst(this.player.x, this.player.y, 0xdc2626, 22, 185);
-        this.spawnBurst(this.player.x, this.player.y, 0xf97316, 12, 145);
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'buff');
         this.pushNotice('FÚRIA DO BEIRA-RIO!', 'crimson');
         break;
       }
       case 'inferno_colorado': {
+        this.skillVfx?.playCastEffect(this.player.x, this.player.y, aim, vfxProfile, 'targeted');
         const zoneX = Phaser.Math.Clamp(evalCast.targetPoint.x, 84, this.roomWidth - 84);
         const zoneY = Phaser.Math.Clamp(evalCast.targetPoint.y, 84, this.roomHeight - 84);
         const dur = lv >= 7 ? 6.5 : lv >= 4 ? 5.5 : 4.5;
-        this.spawnBurst(zoneX, zoneY, 0xf97316, 22, 180);
+        this.skillVfx?.playImpactExplosion(zoneX, zoneY, spec.radius * 0.72, vfxProfile, { leaveScorch: true });
         this.shakeTrauma = Math.max(this.shakeTrauma, 0.28);
         this.hazards.push({
           x: zoneX,
@@ -2976,6 +3139,8 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
           tickTimer: 0.18,
           triggered: true,
           lv,
+          vfxElement: 'colorado',
+          vfxSkillId: 'inferno_colorado',
         });
         break;
       }
@@ -3103,6 +3268,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       const radius = orbLv >= 4 ? 86 : 68;
       this.orbitalAngle += dt * rotSpeed;
       const now = this.elapsedSec;
+      const orbTier = resolveVfxTierFromLevel(orbLv);
       const dmg =
         this.computedStats.damage *
         SKILLS.orbital_blades.basePower *
@@ -3115,13 +3281,28 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         const sp = this.orbitalSprites[i];
         sp.setPosition(ox, oy).setRotation(ang + Math.PI / 2);
 
+        if (this.settings.graphicsQuality === 'high' && Math.random() < 0.16) {
+          this.spawnParticle(
+            ox,
+            oy,
+            -Math.sin(ang) * 40,
+            Math.cos(ang) * 40,
+            orbLv >= 7 ? 0x7dd3fc : 0xe2e8f0,
+            0.14,
+            0.48,
+            'fx_spark_streak',
+            0.12,
+            true
+          );
+        }
+
         for (const e of this.enemies) {
           if (e.dying) continue;
           const lastHit = this.orbitalHitMap.get(e.id) ?? 0;
           if (now - lastHit < 0.36) continue;
           if (Phaser.Math.Distance.Between(ox, oy, e.sprite.x, e.sprite.y) <= e.radius + 16) {
             this.orbitalHitMap.set(e.id, now);
-            this.damageEnemy(e, dmg, ang, false, orbLv >= 7 ? 0.25 : 0);
+            this.damageEnemy(e, dmg, ang, false, orbLv >= 7 ? 0.25 : 0, 'physical', orbTier);
           }
         }
       }
@@ -3134,22 +3315,58 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       if (this.electricAuraTimer <= 0) {
         this.electricAuraTimer = SKILLS.electric_aura.cooldown;
         const r = auraLv >= 4 ? 140 : 104;
+        const auraProfile = getSkillVfxProfile(
+          'electric_aura',
+          auraLv,
+          this.activeSynergies,
+          this.settings.graphicsQuality
+        );
         const dmg =
           this.computedStats.damage *
           SKILLS.electric_aura.basePower *
           (1 + (auraLv - 1) * BALANCE_CONFIG.skills.perLevelScaling);
-        let hitAny = false;
+        const struckEnemies: EnemyEntity[] = [];
         for (const e of this.enemies) {
           if (e.dying) continue;
           if (Phaser.Math.Distance.Between(this.player.x, this.player.y, e.sprite.x, e.sprite.y) <= r + e.radius) {
-            hitAny = true;
-            this.damageEnemy(e, dmg, Phaser.Math.Angle.Between(this.player.x, this.player.y, e.sprite.x, e.sprite.y), false);
+            struckEnemies.push(e);
+            this.damageEnemy(
+              e,
+              dmg,
+              Phaser.Math.Angle.Between(this.player.x, this.player.y, e.sprite.x, e.sprite.y),
+              false,
+              0,
+              'lightning',
+              auraProfile.tier
+            );
             if (auraLv >= 4) e.freezeTimer = Math.max(e.freezeTimer, 0.32);
           }
         }
-        if (hitAny) {
-          const ring = this.add.circle(this.player.x, this.player.y, r, 0x38bdf8, 0.06).setStrokeStyle(2, 0x38bdf8, 0.65).setDepth(46);
-          this.tweens.add({ targets: ring, alpha: 0, duration: 180, onComplete: () => ring.destroy() });
+        if (struckEnemies.length > 0) {
+          const ring = this.add
+            .circle(this.player.x, this.player.y, r * 0.4, 0x38bdf8, 0.08)
+            .setStrokeStyle(2.4, 0x7dd3fc, 0.78)
+            .setDepth(46)
+            .setBlendMode(Phaser.BlendModes.ADD);
+          this.tweens.add({
+            targets: ring,
+            scale: 2.5,
+            alpha: 0,
+            duration: 210,
+            ease: 'Cubic.Out',
+            onComplete: () => ring.destroy(),
+          });
+          const maxArcs = Math.min(3, struckEnemies.length);
+          for (let k = 0; k < maxArcs; k++) {
+            const target = struckEnemies[k];
+            this.skillVfx?.playLightningChain(
+              this.player.x,
+              this.player.y,
+              target.sprite.x,
+              target.sprite.y,
+              auraProfile
+            );
+          }
         }
       }
     }
@@ -3167,6 +3384,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
           const healAmt = Math.max(1, Math.round(pct));
           this.hp = Math.min(this.computedStats.maxHp, this.hp + healAmt);
           this.spawnDamageText(this.player.x, this.player.y - 24, `+${healAmt}`, '#4ade80', false);
+          this.skillVfx?.playHealingPulse(this.player.x, this.player.y, 'regen', resolveVfxTierFromLevel(regLv));
         }
       }
     }
@@ -3182,7 +3400,11 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         if (this.shieldRegenTimer >= interval) {
           this.shieldRegenTimer = 0;
           this.shield = cap;
-          this.spawnBurst(this.player.x, this.player.y, 0xfacc15, 10, 90);
+          if (this.skillVfx) {
+            this.skillVfx.playHealingPulse(this.player.x, this.player.y, 'shield', resolveVfxTierFromLevel(shLv));
+          } else {
+            this.spawnBurst(this.player.x, this.player.y, 0xfacc15, 10, 90);
+          }
         }
       }
     }
@@ -3194,6 +3416,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       if (this.lifeDrainTimer <= 0) {
         this.lifeDrainTimer = SKILLS.life_drain.cooldown;
         const maxTargets = ldLv >= 7 ? 5 : ldLv >= 4 ? 3 : 2;
+        const ldProfile = getSkillVfxProfile('life_drain', ldLv, this.activeSynergies, this.settings.graphicsQuality);
         const dmg =
           this.computedStats.damage *
           SKILLS.life_drain.basePower *
@@ -3203,8 +3426,12 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
           if (e.dying || drained >= maxTargets) continue;
           if (Phaser.Math.Distance.Between(this.player.x, this.player.y, e.sprite.x, e.sprite.y) <= 200) {
             drained++;
-            this.drawLightningArc(e.sprite.x, e.sprite.y, this.player.x, this.player.y, 0xe11d48);
-            const dealt = this.damageEnemy(e, dmg, 0, false);
+            if (this.skillVfx) {
+              this.skillVfx.playLightningChain(e.sprite.x, e.sprite.y, this.player.x, this.player.y, ldProfile);
+            } else {
+              this.drawLightningArc(e.sprite.x, e.sprite.y, this.player.x, this.player.y, 0xe11d48);
+            }
+            const dealt = this.damageEnemy(e, dmg, 0, false, 0, 'blood', ldProfile.tier);
             const heal = Math.max(1, Math.round(dealt * BALANCE_CONFIG.skills.lifeDrainHealRatio));
             if (ldLv >= 7 && this.hp >= this.computedStats.maxHp) {
               this.shield = Math.min(this.computedStats.maxHp * 0.45, this.shield + heal);
@@ -3237,6 +3464,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
           duration: 2.8,
           tickTimer: 0.28,
           triggered: true,
+          lv: this.skills.fireball ?? 4,
+          vfxElement: 'fire',
+          vfxSkillId: 'fireball',
         });
       }
     }
@@ -3253,8 +3483,10 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     const lv = this.skills.orbital_blades ?? 0;
     if (lv <= 0) return;
     const count = lv >= 7 ? 6 : lv >= 4 ? 4 : 2;
+    const bladeScale = lv >= 7 ? 1.16 : lv >= 4 ? 1.07 : 1;
     for (let i = 0; i < count; i++) {
-      const sp = this.add.sprite(this.player.x, this.player.y, 'proj_orbital').setDepth(59);
+      const sp = this.add.sprite(this.player.x, this.player.y, 'proj_orbital').setDepth(59).setScale(bladeScale);
+      if (lv >= 7) sp.setTint(0xbae6fd);
       this.orbitalSprites.push(sp);
     }
   }
@@ -3290,6 +3522,20 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       if (e.flashTimer > 0) {
         e.flashTimer -= dt;
         if (e.flashTimer <= 0) e.sprite.clearTint();
+      }
+
+      if (this.adminFlags.freezeEnemies) {
+        body.setVelocity(0, 0);
+        const barW = e.bossDef ? 72 : e.eliteMod ? 46 : 34;
+        const barY = e.sprite.y - e.radius - 14;
+        e.hpBarBorder.setPosition(e.sprite.x, barY);
+        e.hpBarBg.setPosition(e.sprite.x, barY);
+        e.hpBarGhost.setPosition(e.sprite.x - barW / 2, barY).setSize(barW * Math.max(0, e.ghostHp / e.maxHp), e.hpBarGhost.height);
+        e.hpBarFill.setPosition(e.sprite.x - barW / 2, barY).setSize(barW * Math.max(0, e.hp / e.maxHp), e.hpBarFill.height);
+        e.auraRing?.setPosition(e.sprite.x, e.sprite.y);
+        e.bossOuterRing?.setPosition(e.sprite.x, e.sprite.y);
+        e.eliteMarker?.setPosition(e.sprite.x - barW / 2 - 5, barY);
+        continue;
       }
 
       // Smoothly recover scale toward baseScale with subtle living march bob
@@ -3924,21 +4170,15 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
         p.sprite.rotation += p.spinSpeed * dt;
       }
 
-      // Subtle lightweight projectile trails on magic/heavy orbs
+      // Element-specific projectile trails (bounded by graphicsQuality)
       if (this.settings.graphicsQuality !== 'low') {
         const key = p.sprite.texture.key;
-        if (
-          (key === 'proj_fireball' ||
-            key === 'proj_shadow_wave' ||
-            key === 'proj_boss_orb' ||
-            key === 'proj_arcane' ||
-            key === 'proj_banana' ||
-            key === 'proj_banana_bomb' ||
-            key === 'proj_ball_blue' ||
-            key === 'proj_ball_tricolor_heavy' ||
-            key === 'proj_ball_red' ||
-            key === 'proj_ball_fire') &&
-          Math.random() < (this.settings.graphicsQuality === 'high' ? 0.55 : 0.28)
+        if (p.fromPlayer && this.skillVfx) {
+          const elem = p.vfxElement ?? resolveVfxElementFromTexture(key);
+          this.skillVfx.spawnProjectileTrail(p.sprite.x, p.sprite.y, p.vx, p.vy, elem, p.vfxTier ?? 1);
+        } else if (
+          key === 'proj_boss_orb' &&
+          Math.random() < (this.settings.graphicsQuality === 'high' ? 0.5 : 0.25)
         ) {
           this.spawnParticle(
             p.sprite.x + (Math.random() - 0.5) * 6,
@@ -3975,15 +4215,25 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       }
 
       if (!destroy && p.fromPlayer) {
+        const elem = p.vfxElement ?? resolveVfxElementFromTexture(p.sprite.texture.key);
+        const tier = p.vfxTier ?? 1;
         for (const e of this.enemies) {
           if (e.dying || p.hitIds.has(e.id)) continue;
           if (Phaser.Math.Distance.Between(p.sprite.x, p.sprite.y, e.sprite.x, e.sprite.y) <= e.radius + 14) {
             p.hitIds.add(e.id);
             const ang = Math.atan2(p.vy, p.vx);
             if (p.explosiveRadius > 0) {
-              this.triggerRadialAoE(p.sprite.x, p.sprite.y, p.explosiveRadius, p.damage, p.color, 0);
+              const hitProfile = p.vfxSkillId
+                ? getSkillVfxProfile(
+                    p.vfxSkillId,
+                    this.skills[p.vfxSkillId] ?? 1,
+                    this.activeSynergies,
+                    this.settings.graphicsQuality
+                  )
+                : buildAdHocVfxProfile(elem, tier, this.settings.graphicsQuality);
+              this.triggerRadialAoE(p.sprite.x, p.sprite.y, p.explosiveRadius, p.damage, p.color, 0, hitProfile);
             } else {
-              this.damageEnemy(e, p.damage, ang, false, p.bonusCrit ?? 0);
+              this.damageEnemy(e, p.damage, ang, false, p.bonusCrit ?? 0, elem, tier);
             }
             if (p.pierceLeft > 0) {
               p.pierceLeft--;
@@ -4002,9 +4252,28 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
 
       if (destroy) {
         if (p.explosiveRadius > 0 && (p.life <= 0 || hitSolid)) {
-          this.spawnBurst(p.sprite.x, p.sprite.y, p.color, 10, 120);
+          if (p.fromPlayer && this.skillVfx) {
+            const elem = p.vfxElement ?? resolveVfxElementFromTexture(p.sprite.texture.key);
+            const popProfile = p.vfxSkillId
+              ? getSkillVfxProfile(
+                  p.vfxSkillId,
+                  this.skills[p.vfxSkillId] ?? 1,
+                  this.activeSynergies,
+                  this.settings.graphicsQuality
+                )
+              : buildAdHocVfxProfile(elem, p.vfxTier ?? 1, this.settings.graphicsQuality);
+            this.skillVfx.playImpactExplosion(
+              p.sprite.x,
+              p.sprite.y,
+              Math.max(38, p.explosiveRadius * 0.65),
+              popProfile,
+              { leaveScorch: false }
+            );
+          } else {
+            this.spawnBurst(p.sprite.x, p.sprite.y, p.color, 10, 120);
+          }
         } else if (hitSolid && this.settings.graphicsQuality !== 'low') {
-          this.spawnHitSparks(p.sprite.x, p.sprite.y, Math.atan2(-p.vy, -p.vx), p.color, 3, 110);
+          this.spawnHitSparks(p.sprite.x, p.sprite.y, Math.atan2(-p.vy, -p.vx), p.color, 4, 125);
         }
         p.sprite.destroy();
         this.projectiles.splice(i, 1);
@@ -4020,7 +4289,13 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
 
       if (m.life <= 0) {
         if (m.explodesOnEnd) {
-          this.triggerRadialAoE(m.x, m.y, 85, m.damage * 1.8, 0x818cf8, 0);
+          const sumProfile = getSkillVfxProfile(
+            'shadow_summon',
+            this.skills.shadow_summon ?? 7,
+            this.activeSynergies,
+            this.settings.graphicsQuality
+          );
+          this.triggerRadialAoE(m.x, m.y, 85, m.damage * 1.8, 0x818cf8, 0, sumProfile);
         }
         m.sprite.destroy();
         this.minions.splice(i, 1);
@@ -4045,7 +4320,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
           m.y += Math.sin(ang) * m.speed * dt;
         } else if (m.attackCd <= 0) {
           m.attackCd = 0.65;
-          this.damageEnemy(target, m.damage, ang, false, m.critChance - this.computedStats.critChance);
+          this.damageEnemy(target, m.damage, ang, false, m.critChance - this.computedStats.critChance, 'shadow', 2);
         }
       } else {
         const angP = Phaser.Math.Angle.Between(m.x, m.y, this.player.x, this.player.y);
@@ -4074,8 +4349,23 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
               h.sprite?.destroy();
               h.sprite = undefined;
               audioEngine.playFaridSkill('chute_tricolor');
+            } else if (h.kind === 'meteor') {
+              h.sprite?.destroy();
+              h.sprite = undefined;
             }
-            this.triggerRadialAoE(h.x, h.y, h.radius, h.damage, h.color, 0);
+            const hProfile = h.vfxSkillId
+              ? getSkillVfxProfile(
+                  h.vfxSkillId,
+                  h.lv ?? this.skills[h.vfxSkillId] ?? 1,
+                  this.activeSynergies,
+                  this.settings.graphicsQuality
+                )
+              : buildAdHocVfxProfile(
+                  h.vfxElement ?? (h.kind === 'gloria_ball' ? 'tricolor' : h.kind === 'banana_rain' ? 'primate' : 'fire'),
+                  resolveVfxTierFromLevel(h.lv ?? 1),
+                  this.settings.graphicsQuality
+                );
+            this.triggerRadialAoE(h.x, h.y, h.radius, h.damage, h.color, 0, hProfile);
             this.shakeTrauma = Math.max(
               this.shakeTrauma,
               h.kind === 'banana_rain' || h.kind === 'gloria_ball' ? 0.18 : 0.25
@@ -4126,16 +4416,29 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
               h.x + Math.cos(a) * r,
               h.y + Math.sin(a) * r,
               (Math.random() - 0.5) * 26,
-              -42 - Math.random() * 44,
-              Math.random() < 0.5 ? 0xef4444 : 0xf97316,
+              -46 - Math.random() * 48,
+              Math.random() < 0.45 ? 0xfef08a : Math.random() < 0.5 ? 0xef4444 : 0xf97316,
               0.38,
-              0.78
+              0.82,
+              'fx_ember',
+              0.2,
+              true
             );
           }
         }
 
         if (h.tickTimer <= 0) {
           h.tickTimer = h.kind === 'banana_peel' ? 0.26 : h.kind === 'inferno_colorado' ? 0.32 : 0.28;
+          const tickElem: VfxElement =
+            h.vfxElement ??
+            (h.kind === 'black_hole'
+              ? 'gravity'
+              : h.kind === 'fire_tornado'
+                ? 'fire'
+                : h.kind === 'inferno_colorado'
+                  ? 'colorado'
+                  : 'primate');
+          const tickTier = resolveVfxTierFromLevel(h.lv ?? 1);
           for (const e of this.enemies) {
             if (e.dying) continue;
             if (Phaser.Math.Distance.Between(e.sprite.x, e.sprite.y, h.x, h.y) <= h.radius + e.radius) {
@@ -4146,16 +4449,16 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
                 const firstSlip = !h.triggeredEnemies?.has(e.id);
                 if (firstSlip) {
                   h.triggeredEnemies?.add(e.id);
-                  this.damageEnemy(e, h.damage * 0.55, 0, false);
+                  this.damageEnemy(e, h.damage * 0.55, 0, false, 0, 'primate', tickTier);
                   this.spawnBurst(e.sprite.x, e.sprite.y + 8, 0xfde047, 7, 95);
                   audioEngine.playSlattSkill('peel_slip');
                 } else {
-                  this.damageEnemy(e, h.damage * 0.2, 0, false);
+                  this.damageEnemy(e, h.damage * 0.2, 0, false, 0, 'primate', tickTier);
                 }
               } else if (h.kind === 'inferno_colorado') {
-                this.damageEnemy(e, h.damage * 0.45, 0, false);
+                this.damageEnemy(e, h.damage * 0.45, 0, false, 0, 'colorado', tickTier);
               } else {
-                this.damageEnemy(e, h.damage * 0.42, 0, false);
+                this.damageEnemy(e, h.damage * 0.42, 0, false, 0, tickElem, tickTier);
               }
             }
           }
@@ -4167,18 +4470,32 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
             const isSupernova = this.activeSynergies.includes('supernova');
             const bhLv = this.skills.black_hole ?? 1;
             if (isSupernova || bhLv >= 4) {
+              const collapseProfile = getSkillVfxProfile(
+                'black_hole',
+                bhLv,
+                this.activeSynergies,
+                this.settings.graphicsQuality
+              );
               this.triggerRadialAoE(
                 h.x,
                 h.y,
                 isSupernova ? h.radius * 1.65 : h.radius * 1.2,
                 h.damage * (isSupernova ? 3.2 : 1.7),
                 isSupernova ? 0xf59e0b : 0xc084fc,
-                0
+                0,
+                isSupernova ? buildAdHocVfxProfile('fire', 3, this.settings.graphicsQuality, true) : collapseProfile,
+                { isSupernova }
               );
               this.shakeTrauma = Math.max(this.shakeTrauma, isSupernova ? 0.55 : 0.35);
             }
           } else if (h.kind === 'inferno_colorado' && (h.lv ?? 1) >= 7) {
-            this.triggerRadialAoE(h.x, h.y, h.radius * 1.12, h.damage * 1.8, 0xf97316, 0);
+            const infProfile = getSkillVfxProfile(
+              'inferno_colorado',
+              h.lv ?? 7,
+              this.activeSynergies,
+              this.settings.graphicsQuality
+            );
+            this.triggerRadialAoE(h.x, h.y, h.radius * 1.12, h.damage * 1.8, 0xf97316, 0, infProfile);
             this.shakeTrauma = Math.max(this.shakeTrauma, 0.42);
           }
           h.sprite?.destroy();
@@ -4194,23 +4511,50 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     radius: number,
     damage: number,
     color: number,
-    bonusLifesteal: number
+    bonusLifesteal: number,
+    vfxProfile?: SkillVfxProfile,
+    opts?: { leaveScorch?: boolean; isSupernova?: boolean; skipVisual?: boolean }
   ) {
-    const ring = this.add.circle(x, y, radius * 0.25, color, 0.22).setStrokeStyle(3, color, 0.9).setDepth(63);
-    this.tweens.add({
-      targets: ring,
-      scale: 4,
-      alpha: 0,
-      duration: 240,
-      onComplete: () => ring.destroy(),
-    });
-    this.spawnBurst(x, y, color, 16, 175);
+    const resolvedProfile =
+      vfxProfile ??
+      buildAdHocVfxProfile(
+        color === 0x38bdf8 || color === 0x67e8f9
+          ? 'ice'
+          : color === 0xa855f7 || color === 0xc084fc
+            ? 'shadow'
+            : color === 0xe11d48
+              ? 'blood'
+              : color === 0xfacc15 || color === 0xfef08a
+                ? 'divine'
+                : 'fire',
+        1,
+        this.settings.graphicsQuality
+      );
+
+    if (!opts?.skipVisual) {
+      if (this.skillVfx) {
+        this.skillVfx.playImpactExplosion(x, y, radius, resolvedProfile, {
+          leaveScorch: opts?.leaveScorch,
+          isSupernova: opts?.isSupernova,
+        });
+      } else {
+        const ring = this.add.circle(x, y, radius * 0.25, color, 0.22).setStrokeStyle(3, color, 0.9).setDepth(63);
+        this.tweens.add({
+          targets: ring,
+          scale: 4,
+          alpha: 0,
+          duration: 240,
+          onComplete: () => ring.destroy(),
+        });
+        this.spawnBurst(x, y, color, 16, 175);
+      }
+    }
 
     for (const e of this.enemies) {
       if (e.dying) continue;
       if (Phaser.Math.Distance.Between(x, y, e.sprite.x, e.sprite.y) <= radius + e.radius) {
         const ang = Phaser.Math.Angle.Between(x, y, e.sprite.x, e.sprite.y);
-        const dealt = this.damageEnemy(e, damage, ang, false);
+        const dealt = this.damageEnemy(e, damage, ang, false, 0, resolvedProfile.element, resolvedProfile.tier);
         if (bonusLifesteal > 0 && dealt > 0) {
           this.hp = Math.min(this.computedStats.maxHp, this.hp + Math.max(1, Math.round(dealt * bonusLifesteal)));
         }
@@ -4223,7 +4567,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     rawDmg: number,
     hitAngle: number,
     isHeavy: boolean,
-    bonusCritChance = 0
+    bonusCritChance = 0,
+    vfxElement: VfxElement = 'physical',
+    vfxTier: VfxTier = 1
   ): number {
     if (e.dying) return 0;
 
@@ -4251,6 +4597,12 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       bonusCritChance
     );
 
+    if (this.adminFlags.oneShotKill) {
+      res.damage = Math.max(res.damage, Math.ceil(e.hp) + 1);
+      res.isCrit = true;
+    }
+
+    this.diagnosticsTracker.recordDamage(res.damage);
     e.hp -= res.damage;
     this.comboHits += 1;
     this.comboTimer = COMBO_WINDOW_SEC;
@@ -4325,48 +4677,19 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       res.isCrit
     );
 
-    // Directional kinetic hit sparks along strike trajectory + radial ember pop
-    this.spawnHitSparks(
-      e.sprite.x,
-      e.sprite.y,
-      hitAngle,
-      res.isCrit ? 0xfacc15 : isHeavy ? 0xfdba74 : 0xf8fafc,
-      res.isCrit ? 9 : isHeavy ? 6 : 4,
-      res.isCrit ? 260 : 185
-    );
-    this.spawnBurst(e.sprite.x, e.sprite.y, res.isCrit ? 0xfef08a : 0xf1f5f9, res.isCrit ? 6 : 3, res.isCrit ? 155 : 105);
-
-    // Unmistakable 4-point star flare on critical strikes + crisp shock ring on heavy/crit hits
-    if (res.isCrit) {
-      const star = this.add
-        .sprite(e.sprite.x, e.sprite.y, 'fx_crit_star')
-        .setDepth(76)
-        .setScale(0.45)
-        .setRotation(Math.random() * Math.PI)
-        .setBlendMode(Phaser.BlendModes.ADD);
-      this.tweens.add({
-        targets: star,
-        scale: 1.38,
-        alpha: 0,
-        duration: 165,
-        ease: 'Cubic.Out',
-        onComplete: () => star.destroy(),
-      });
-    }
-
-    if (res.isCrit || isHeavy) {
-      const ring = this.add
-        .circle(e.sprite.x, e.sprite.y, res.isCrit ? 13 : 9, res.isCrit ? 0xfacc15 : 0xffffff, 0.18)
-        .setStrokeStyle(res.isCrit ? 2.5 : 1.6, res.isCrit ? 0xfef08a : 0xe2e8f0, 0.88)
-        .setDepth(64);
-      this.tweens.add({
-        targets: ring,
-        scale: res.isCrit ? 2.8 : 2.0,
-        alpha: 0,
-        duration: 150,
-        ease: 'Cubic.Out',
-        onComplete: () => ring.destroy(),
-      });
+    // Elemental impact feedback (slash scars, embers, frost splinters, electric crackles, crit flare)
+    if (this.skillVfx) {
+      this.skillVfx.playEnemyHitEffect(e.sprite.x, e.sprite.y, hitAngle, vfxElement, res.isCrit, isHeavy, vfxTier);
+    } else {
+      this.spawnHitSparks(
+        e.sprite.x,
+        e.sprite.y,
+        hitAngle,
+        res.isCrit ? 0xfacc15 : isHeavy ? 0xfdba74 : 0xf8fafc,
+        res.isCrit ? 9 : isHeavy ? 6 : 4,
+        res.isCrit ? 260 : 185
+      );
+      this.spawnBurst(e.sprite.x, e.sprite.y, res.isCrit ? 0xfef08a : 0xf1f5f9, res.isCrit ? 6 : 3, res.isCrit ? 155 : 105);
     }
 
     if (res.isCrit) {
@@ -4530,7 +4853,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
   }
 
   private damagePlayer(rawDmg: number, attacker: EnemyEntity | null, appliesSlow = false) {
-    if (this.isPaused || this.invulnTimer > 0 || this.isEndingRun) return;
+    if (this.isPaused || this.invulnTimer > 0 || this.isEndingRun || this.adminFlags.godMode) return;
 
     // Dodge roll
     if (Math.random() < this.computedStats.dodge) {
@@ -4670,10 +4993,11 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     this.spawnBurst(this.player.x, this.player.y, 0xdc2626, 28, 190);
 
     const activeBoss = this.enemies.find((e) => !e.dying && e.bossDef);
-    const biome = getBiomeForFloor(this.floor);
+    const biome = this.resolveActiveBiome(this.floor);
     const evo = getClassEvolution(this.classId, this.level);
 
     const summary: RunSummarySnapshot = {
+      runId: this.runId,
       classId: this.classId,
       evolutionTitle: evo ? evo.title : CLASSES[this.classId].name,
       floor: this.floor,
@@ -5114,10 +5438,12 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
   }
 
   private grantXp(amount: number) {
+    this.diagnosticsTracker.recordXp(amount);
     this.xp += amount;
     while (this.xp >= this.xpToNext) {
       this.xp -= this.xpToNext;
       this.level++;
+      this.diagnosticsTracker.recordLevelUp();
       this.xpToNext = xpForLevel(this.level);
 
       const prevEvo = getClassEvolution(this.classId, this.level - 1);
@@ -5251,6 +5577,564 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
 
   public getLootGlowStats(): LootGlowDebugStats | null {
     return this.lootGlowSystem ? this.lootGlowSystem.getStats() : null;
+  }
+
+  // ============================================================================
+  // OWNER-ONLY ADMIN & DEVELOPER TOOLS (always irreversibly mark run as Test Mode)
+  // ============================================================================
+  private latchTestMode() {
+    this.runIsTestMode = true;
+  }
+
+  public adminMarkTestMode() {
+    this.latchTestMode();
+    this.emitHudSnapshot(true);
+  }
+
+  public adminSetLevel(targetLevel: number) {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    const clamped = Math.max(1, Math.min(500, Math.floor(targetLevel)));
+    this.level = clamped;
+    this.xp = 0;
+    this.xpToNext = xpForLevel(this.level);
+    this.recomputeStats(true);
+    this.emitHudSnapshot(true);
+  }
+
+  public adminAdjustLevel(delta: number) {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.adminSetLevel(this.level + delta);
+  }
+
+  public adminGrantXp(amount: number) {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    const safe = Math.max(1, Math.min(5_000_000, Math.floor(amount)));
+    this.grantXp(safe);
+    this.emitHudSnapshot(true);
+  }
+
+  public adminHealFull() {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    this.recomputeStats(true);
+    this.hp = this.computedStats.maxHp;
+    if (this.player) {
+      this.spawnBurst(this.player.x, this.player.y, 0x4ade80, 18, 150);
+    }
+    this.emitHudSnapshot(true);
+  }
+
+  public adminSetFlags(partial: Partial<AdminGameplayFlags>) {
+    this.latchTestMode();
+    this.adminFlags = { ...this.adminFlags, ...partial };
+    if (partial.noCooldowns) {
+      this.dashCooldown = 0;
+      for (const k of Object.keys(this.skillCooldowns) as SkillId[]) {
+        this.skillCooldowns[k] = 0;
+      }
+    }
+    if (partial.biomeOverride !== undefined && this.isActiveRun && !this.isEndingRun) {
+      this.loadFloor(Math.max(1, this.floor));
+    }
+    this.emitHudSnapshot(true);
+  }
+
+  public adminGetFlags(): AdminGameplayFlags {
+    return { ...this.adminFlags };
+  }
+
+  public adminSetStatOverrides(partial: Partial<AdminStatOverrides>) {
+    this.latchTestMode();
+    this.adminStatOverrides = { ...this.adminStatOverrides, ...partial };
+    if (this.isActiveRun) {
+      this.recomputeStats(false);
+      this.emitHudSnapshot(true);
+    }
+  }
+
+  public adminResetStatOverrides() {
+    this.latchTestMode();
+    this.adminStatOverrides = createDefaultAdminStatOverrides();
+    if (this.isActiveRun) {
+      this.recomputeStats(false);
+      this.emitHudSnapshot(true);
+    }
+  }
+
+  public adminSetSkillLevel(skillId: SkillId, level: number) {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    const def = SKILLS[skillId];
+    if (!def) return;
+    const clamped = Math.max(0, Math.min(def.maxLevel, Math.floor(level)));
+    if (clamped <= 0) {
+      this.adminRemoveSkill(skillId);
+      return;
+    }
+    this.grantSkillLevel(skillId, clamped, true);
+    this.recomputeStats(false);
+    this.emitHudSnapshot(true);
+  }
+
+  public adminRemoveSkill(skillId: SkillId) {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    delete this.skills[skillId];
+    delete this.skillCooldowns[skillId];
+    this.activeSlotSkills = this.activeSlotSkills.map((s) => (s === skillId ? null : s));
+    if (skillId === 'orbital_blades') {
+      this.rebuildOrbitals();
+    }
+    this.activeSynergies = computeActiveSynergies(this.skills);
+    this.recomputeStats(false);
+    this.emitHudSnapshot(true);
+  }
+
+  public adminEvolveSkill(skillId: SkillId, targetTierLevel: 4 | 7 | 10) {
+    this.adminSetSkillLevel(skillId, targetTierLevel);
+  }
+
+  public adminUnlockSynergy(synergyId: SynergyId) {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    const syn = SYNERGIES.find((s) => s.id === synergyId);
+    if (!syn) return;
+    for (const req of syn.requiresSkills) {
+      const cur = this.skills[req] ?? 0;
+      if (cur < 1) {
+        this.grantSkillLevel(req, 1, false);
+      }
+    }
+    this.activeSynergies = computeActiveSynergies(this.skills);
+    if (!this.activeSynergies.includes(synergyId)) {
+      this.activeSynergies.push(synergyId);
+    }
+    this.recomputeStats(false);
+    this.emitHudSnapshot(true);
+  }
+
+  public adminOpenForcedLevelUp(forcedRarity?: Rarity) {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    const options = generateLevelUpOptions({
+      luck: this.computedStats.luck,
+      currentSkills: this.skills,
+      playerLevel: this.level,
+      classId: this.classId,
+      currentMods: this.mods,
+      forcedRarity,
+    });
+    const highest = forcedRarity ?? options[0]?.rarity ?? 'rare';
+    this.setPaused(true);
+    audioEngine.playLevelUp(highest);
+    this.emitHudSnapshot(true);
+    phaserBridge.emitLevelUp({
+      offerId: this.levelUpOfferCounter++,
+      level: this.level,
+      pendingCount: this.levelUpPendingQueue,
+      options,
+      pointerWasDown: false,
+    });
+  }
+
+  public adminApplyUpgradeOption(option: UpgradeOption) {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    this.selectUpgrade(option);
+  }
+
+  public adminGrantMultipleUpgrades(count: number, forcedRarity?: Rarity) {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    const n = Math.max(1, Math.min(25, Math.floor(count)));
+    for (let i = 0; i < n; i++) {
+      const opts = generateLevelUpOptions({
+        luck: this.computedStats.luck,
+        currentSkills: this.skills,
+        playerLevel: this.level,
+        classId: this.classId,
+        currentMods: this.mods,
+        forcedRarity,
+      });
+      if (opts[0]) {
+        this.selectUpgrade(opts[0]);
+      }
+    }
+    this.emitHudSnapshot(true);
+  }
+
+  public adminClearSkillsAndUpgrades() {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    this.mods = createEmptyModifiers();
+    this.skills = {};
+    this.activeSlotSkills = [null, null, null, null];
+    this.skillCooldowns = {};
+    this.activeSynergies = [];
+    this.clearOrbitals();
+    const cls = CLASSES[this.classId];
+    for (const sk of cls.startingSkills) {
+      this.grantSkillLevel(sk, 1, false);
+    }
+    this.recomputeStats(true);
+    this.emitHudSnapshot(true);
+  }
+
+  public adminTeleportFloor(floor: number) {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    const target = Math.max(1, Math.min(500, Math.floor(floor)));
+    this.loadFloor(target);
+    this.emitHudSnapshot(true);
+  }
+
+  public adminSelectBiome(biomeIndex: number | null) {
+    this.adminSetFlags({ biomeOverride: biomeIndex });
+  }
+
+  public adminResetFloor() {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    this.loadFloor(Math.max(1, this.floor));
+    this.emitHudSnapshot(true);
+  }
+
+  public adminOpenPortal() {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    if (!this.portalOpen) {
+      this.portalOpen = true;
+      const biome = this.resolveActiveBiome(this.floor);
+      const portalTex = `portal_biome_${biome.index}`;
+      const chosenPortalTex = this.textures.exists(portalTex) ? portalTex : 'prop_portal';
+      this.portalSprite = this.add
+        .sprite(this.portalPos.x, this.portalPos.y, chosenPortalTex)
+        .setScale(0.76)
+        .setDepth(38);
+      audioEngine.playPortalOpen();
+      this.pushNotice('[ADMIN] Portal aberto manualmente.', 'violet');
+    }
+    this.emitHudSnapshot(true);
+  }
+
+  public adminKillAllEnemies(): number {
+    if (!this.isActiveRun || this.isEndingRun) return 0;
+    this.latchTestMode();
+    this.pendingWaveSpawns = [];
+    this.currentWaveIndex = Math.max(0, this.floorWavePlan.waves.length - 1);
+    let killed = 0;
+    for (const e of this.enemies) {
+      if (!e.dying) {
+        e.hp = 0;
+        this.killEnemy(e, true);
+        killed++;
+      }
+    }
+    this.emitHudSnapshot(true);
+    return killed;
+  }
+
+  public adminSpawnEnemies(
+    archetypeId: EnemyArchetypeId,
+    count: number,
+    eliteMod: EliteModifierId | null
+  ) {
+    if (!this.isActiveRun || this.isEndingRun || !this.player) return;
+    this.latchTestMode();
+    const safeCount = Math.max(1, Math.min(25, Math.floor(count)));
+    for (let i = 0; i < safeCount; i++) {
+      const ang = (i / safeCount) * Math.PI * 2 + Math.random() * 0.4;
+      const dist = 160 + (i % 3) * 45;
+      const sx = Phaser.Math.Clamp(this.player.x + Math.cos(ang) * dist, 96, this.roomWidth - 96);
+      const sy = Phaser.Math.Clamp(this.player.y + Math.sin(ang) * dist, 96, this.roomHeight - 96);
+      this.spawnEnemy(archetypeId, sx, sy, eliteMod, 1);
+    }
+    this.emitHudSnapshot(true);
+  }
+
+  public adminSpawnBoss(bossId: string, asMiniBoss = false) {
+    if (!this.isActiveRun || this.isEndingRun || !this.player) return;
+    this.latchTestMode();
+    const found = BOSSES.find((b) => b.id === bossId) ?? BOSSES[0];
+    const bossDef: BossDef = asMiniBoss
+      ? {
+          ...found,
+          name: `${found.name} (Mini-Boss)`,
+          hpMultiplier: Math.max(2.5, found.hpMultiplier * 0.45),
+          damageMultiplier: Math.max(0.85, found.damageMultiplier * 0.78),
+          isMegaBoss: false,
+          radius: Math.max(32, Math.round(found.radius * 0.84)),
+        }
+      : found;
+    const sx = Phaser.Math.Clamp(this.roomWidth / 2, 120, this.roomWidth - 120);
+    const sy = Phaser.Math.Clamp(this.player.y - 200, 120, this.roomHeight - 120);
+    this.spawnBoss(bossDef, sx, sy);
+    audioEngine.playBossTelegraph();
+    this.pushNotice(`[ADMIN] Invocado: ${bossDef.name}`, 'crimson');
+    this.emitHudSnapshot(true);
+  }
+
+  public adminAddGold(delta: number) {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    this.gold = Math.max(0, Math.min(99_999_999, Math.floor(this.gold + delta)));
+    this.emitHudSnapshot(true);
+  }
+
+  public adminSpawnCustomEquipment(
+    spec: AdminCustomEquipmentSpec,
+    destination: 'inventory' | 'ground' | 'equip'
+  ): EquipmentItem | null {
+    if (!this.isActiveRun || this.isEndingRun || !this.player) return null;
+    this.latchTestMode();
+    const item = createAdminCustomEquipment(spec);
+    if (destination === 'ground') {
+      const ang = Math.random() * Math.PI * 2;
+      const gx = Phaser.Math.Clamp(this.player.x + Math.cos(ang) * 90, 80, this.roomWidth - 80);
+      const gy = Phaser.Math.Clamp(this.player.y + Math.sin(ang) * 90, 80, this.roomHeight - 80);
+      this.spawnPickup('gear', gx, gy, 1, item, 'other');
+    } else if (destination === 'equip') {
+      const prev = this.equipped[item.slot];
+      if (prev && this.inventory.length < MAX_INVENTORY_SIZE) {
+        this.inventory.push(prev);
+      }
+      this.equipped[item.slot] = item;
+      this.playerEquippedInRun = true;
+      this.recomputeStats(false);
+    } else {
+      if (this.inventory.length < MAX_INVENTORY_SIZE) {
+        this.inventory.push(item);
+      } else {
+        this.spawnPickup('gear', this.player.x + 84, this.player.y, 1, item, 'other');
+        this.pushNotice('Inventário cheio — item gerado no chão.', 'gold');
+      }
+    }
+    this.emitHudSnapshot(true);
+    return item;
+  }
+
+  public adminFillTestInventory(rarity?: Rarity): number {
+    if (!this.isActiveRun || this.isEndingRun) return 0;
+    this.latchTestMode();
+    const slots: EquipmentSlot[] = ['weapon', 'armor', 'helmet', 'boots', 'ring', 'amulet', 'artifact'];
+    const rarities: Rarity[] = ['common', 'uncommon', 'rare', 'epic', 'legendary', 'mythic'];
+    let added = 0;
+    while (this.inventory.length < MAX_INVENTORY_SIZE) {
+      const slot = slots[added % slots.length];
+      const r = rarity ?? rarities[added % rarities.length];
+      const item = createAdminCustomEquipment({
+        slot,
+        rarity: r,
+        floorLevel: Math.max(1, this.floor),
+      });
+      this.inventory.push(item);
+      added++;
+    }
+    this.emitHudSnapshot(true);
+    return added;
+  }
+
+  public adminClearInventory() {
+    if (!this.isActiveRun || this.isEndingRun) return;
+    this.latchTestMode();
+    this.inventory = [];
+    this.emitHudSnapshot(true);
+  }
+
+  public adminUpgradeEquipment(itemId: string, targetUpgradeLevel?: number): boolean {
+    if (!this.isActiveRun || this.isEndingRun) return false;
+    this.latchTestMode();
+    let target = this.inventory.find((i) => i.id === itemId);
+    if (!target) {
+      target = Object.values(this.equipped).find((i) => i?.id === itemId);
+    }
+    if (!target) return false;
+    const nextLv =
+      targetUpgradeLevel !== undefined
+        ? Math.max(0, Math.min(15, Math.floor(targetUpgradeLevel)))
+        : Math.min(15, target.upgradeLevel + 1);
+    target.upgradeLevel = nextLv;
+    this.recomputeStats(false);
+    this.emitHudSnapshot(true);
+    return true;
+  }
+
+  public adminUpgradeAllEquipped(targetUpgradeLevel = 15): number {
+    if (!this.isActiveRun || this.isEndingRun) return 0;
+    this.latchTestMode();
+    const clamped = Math.max(0, Math.min(15, Math.floor(targetUpgradeLevel)));
+    let count = 0;
+    for (const item of Object.values(this.equipped)) {
+      if (item) {
+        item.upgradeLevel = clamped;
+        count++;
+      }
+    }
+    this.recomputeStats(false);
+    this.emitHudSnapshot(true);
+    return count;
+  }
+
+  public adminSetDebugOverlays(partial: Partial<AdminDebugOverlays>) {
+    this.adminDebugOverlays = { ...this.adminDebugOverlays, ...partial };
+    this.drawAdminDebugOverlays();
+  }
+
+  public adminGetDiagnostics(): AdminDiagnosticsSnapshot | null {
+    if (!this.isActiveRun || !this.computedStats) return null;
+    const living = this.enemies.filter((e) => !e.dying);
+    const elites = living.filter((e) => Boolean(e.eliteMod)).length;
+    const bosses = living.filter((e) => Boolean(e.bossDef)).length;
+    const activeParticles = this.particlePool.reduce((acc, p) => acc + (p.active ? 1 : 0), 0);
+    const biome = this.resolveActiveBiome(this.floor);
+    const sim = simulateDropProbabilities(
+      this.floor,
+      this.computedStats.luck,
+      this.permanentUpgrades.rareLootChance,
+      100
+    );
+
+    return {
+      runId: this.runId,
+      isTestMode: this.runIsTestMode,
+      fps: Math.round(this.smoothedFps),
+      frameDeltaMs: Number(this.lastFrameDeltaMs.toFixed(1)),
+      floor: this.floor,
+      biomeIndex: biome.index,
+      biomeName: biome.name,
+      floorLoadMs: this.lastFloorLoadMs,
+      entities: {
+        enemies: living.length,
+        elites,
+        bosses,
+        minions: this.minions.length,
+        pickups: this.pickups.length,
+        interactables: this.interactables.filter((i) => !i.used).length,
+        hazards: this.hazards.length,
+        total:
+          1 +
+          living.length +
+          this.minions.length +
+          this.pickups.length +
+          this.interactables.length +
+          this.hazards.length +
+          this.projectiles.length,
+      },
+      projectiles: this.projectiles.length,
+      particles: activeParticles,
+      dpsCurrent: this.diagnosticsTracker.getCurrentDps(),
+      dpsPeak: this.diagnosticsTracker.getPeakDps(),
+      xpPerMin: this.diagnosticsTracker.getXpPerMin(),
+      levelsPerMin: this.diagnosticsTracker.getLevelsPerMin(),
+      totalXpMultiplier: this.computedStats.xpMultiplier,
+      totalDamageMultiplier: this.computedStats.damageMult,
+      totalGoldMultiplier: this.computedStats.goldMultiplier,
+      enemyScaling: {
+        hpMult: sim.enemyScaling.hpMult,
+        damageMult: sim.enemyScaling.damageMult,
+        speedMult: sim.enemyScaling.speedMult,
+        difficultyMult: this.adminFlags.difficultyMult,
+      },
+      rarityProbabilities: sim.theoreticalPct,
+      dropChances: {
+        normalEnemyGearPct: sim.gearDropRates.normalEnemyPct,
+        eliteGearPct: sim.gearDropRates.elitePct,
+        bossGearPct: sim.gearDropRates.bossPct,
+      },
+      flags: { ...this.adminFlags },
+      statOverrides: { ...this.adminStatOverrides },
+      overlays: { ...this.adminDebugOverlays },
+      runtimeErrors: this.diagnosticsTracker.getErrors(),
+    };
+  }
+
+  private drawAdminDebugOverlays() {
+    const g = this.debugOverlayGraphics;
+    if (!g) return;
+    g.clear();
+    const ov = this.adminDebugOverlays;
+    if (!ov.hitboxes && !ov.collisions && !ov.ranges && !ov.aoe && !ov.spawns) {
+      return;
+    }
+
+    // 1. Collisions (walls bounds + pillars)
+    if (ov.collisions) {
+      g.lineStyle(2, 0xf59e0b, 0.85);
+      g.strokeRect(48, 48, this.roomWidth - 96, this.roomHeight - 96);
+      g.fillStyle(0xf59e0b, 0.14);
+      for (const p of this.pillarsLayout) {
+        g.fillRect(p.x - p.w / 2, p.y - p.h / 2, p.w, p.h);
+        g.strokeRect(p.x - p.w / 2, p.y - p.h / 2, p.w, p.h);
+      }
+    }
+
+    // 2. Spawn points (enemy spawn markers + portal + interactables)
+    if (ov.spawns) {
+      for (const sp of this.lastFloorSpawnPoints) {
+        g.lineStyle(1.5, 0xc084fc, 0.9);
+        g.fillStyle(0xc084fc, 0.22);
+        g.fillCircle(sp.x, sp.y, 10);
+        g.strokeCircle(sp.x, sp.y, 16);
+      }
+      g.lineStyle(2, 0x22d3ee, 0.9);
+      g.strokeCircle(this.portalPos.x, this.portalPos.y, 38);
+    }
+
+    // 3. Skill & Basic Attack Ranges
+    if (ov.ranges && this.player && this.computedStats) {
+      g.lineStyle(1.5, 0x38bdf8, 0.72);
+      g.strokeCircle(this.player.x, this.player.y, this.computedStats.range);
+      g.lineStyle(1, 0x818cf8, 0.45);
+      for (const sid of this.activeSlotSkills) {
+        if (!sid) continue;
+        const lv = this.skills[sid] ?? 1;
+        const spec = computeSkillGeometrySpec(sid, lv, this.computedStats, this.mods, this.activeSynergies);
+        if (spec.range > 0) {
+          g.strokeCircle(this.player.x, this.player.y, spec.range);
+        }
+      }
+    }
+
+    // 4. Damage / Hazard AoE Zones & Biome Env Zones
+    if (ov.aoe) {
+      for (const h of this.hazards) {
+        g.lineStyle(2, h.fromPlayer ? 0x34d399 : 0xf43f5e, 0.9);
+        g.fillStyle(h.fromPlayer ? 0x34d399 : 0xf43f5e, 0.16);
+        g.fillCircle(h.x, h.y, h.radius);
+        g.strokeCircle(h.x, h.y, h.radius);
+      }
+      for (const z of this.envZonesRuntime) {
+        g.lineStyle(1.5, 0xfbbf24, 0.75);
+        g.strokeCircle(z.x, z.y, z.radius);
+      }
+    }
+
+    // 5. Hitboxes (player, enemies, minions, projectiles)
+    if (ov.hitboxes) {
+      if (this.player) {
+        g.lineStyle(2, 0x22c55e, 0.95);
+        g.strokeCircle(this.player.x, this.player.y, 18);
+      }
+      for (const e of this.enemies) {
+        if (e.dying) continue;
+        g.lineStyle(1.8, e.bossDef ? 0xfacc15 : e.eliteMod ? 0xfb923c : 0xef4444, 0.92);
+        g.strokeCircle(e.sprite.x, e.sprite.y, e.radius);
+      }
+      for (const m of this.minions) {
+        g.lineStyle(1.4, 0xa855f7, 0.85);
+        g.strokeCircle(m.sprite.x, m.sprite.y, 14);
+      }
+      for (const p of this.projectiles) {
+        const pBody = p.sprite.body as Phaser.Physics.Arcade.Body | null;
+        const pRadius = pBody
+          ? Math.max(pBody.radius || 0, Math.max(pBody.halfWidth || 0, pBody.halfHeight || 0), 6)
+          : 8;
+        g.lineStyle(1.4, p.fromPlayer ? 0x38bdf8 : 0xf43f5e, 0.9);
+        g.strokeCircle(p.sprite.x, p.sprite.y, pRadius);
+      }
+    }
   }
 
   private updateTimedChallengeAndPortal(dt: number) {
@@ -6151,41 +7035,16 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
       }
     }
 
-    // Ground hazards (meteors, mage circles, boss AoEs, black holes, fire tornadoes)
+    // Ground hazards (meteors, mage circles, boss AoEs, black holes, fire tornadoes, inferno)
     for (const h of this.hazards) {
-      if (!h.triggered) {
+      if (this.skillVfx) {
+        this.skillVfx.renderHazard(g, h, this.elapsedSec);
+      } else if (!h.triggered) {
         const prog = 1 - Math.max(0, h.delay / Math.max(0.01, h.maxDelay));
         g.fillStyle(h.color, 0.14 + prog * 0.22);
         g.lineStyle(2.4, h.color, 0.94);
         g.fillCircle(h.x, h.y, h.radius * prog);
         g.strokeCircle(h.x, h.y, h.radius);
-      } else if (h.kind === 'black_hole') {
-        g.fillStyle(0x09080c, 0.72);
-        g.lineStyle(3, 0xa855f7, 0.9);
-        g.fillCircle(h.x, h.y, 26);
-        g.strokeCircle(h.x, h.y, h.radius);
-        g.lineStyle(1.5, 0xe879f9, 0.55);
-        g.strokeCircle(h.x, h.y, h.radius * (0.45 + (Math.sin(this.elapsedSec * 9) * 0.1 + 0.1)));
-      } else if (h.kind === 'fire_tornado') {
-        g.fillStyle(0xf97316, 0.22);
-        g.lineStyle(3, 0xfacc15, 0.88);
-        g.fillCircle(h.x, h.y, h.radius * 0.75);
-        g.strokeCircle(h.x, h.y, h.radius);
-      } else if (h.kind === 'banana_peel') {
-        const pulseAlpha = h.duration < 1.2 ? Math.max(0.12, h.duration * 0.25) : 0.32;
-        g.fillStyle(0xfde047, 0.08);
-        g.lineStyle(1.4, 0xfde047, pulseAlpha);
-        g.fillCircle(h.x, h.y, h.radius);
-        g.strokeCircle(h.x, h.y, h.radius);
-      } else if (h.kind === 'inferno_colorado') {
-        const fade = h.duration < 0.8 ? Math.max(0.2, h.duration / 0.8) : 1;
-        const pulse = 0.88 + Math.sin(this.elapsedSec * 10) * 0.12;
-        g.fillStyle(0xdc2626, 0.22 * fade);
-        g.lineStyle(3.2, 0xf97316, 0.92 * fade);
-        g.fillCircle(h.x, h.y, h.radius);
-        g.strokeCircle(h.x, h.y, h.radius);
-        g.lineStyle(1.8, 0xfef08a, 0.58 * fade);
-        g.strokeCircle(h.x, h.y, h.radius * 0.62 * pulse);
       }
     }
   }
@@ -6215,8 +7074,9 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     color: number,
     life: number,
     scale: number,
-    texture: 'fx_spark' | 'fx_spark_streak' = 'fx_spark',
-    drag = 0.25
+    texture: VfxParticleTexture = 'fx_spark',
+    drag = 0.25,
+    blendAdd = false
   ) {
     if (this.particlePool.length === 0) return;
     const p = this.particlePool[this.particleCursor];
@@ -6228,11 +7088,13 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
     p.maxLife = life;
     p.startScale = scale;
     p.drag = drag;
+    const isDirectional = texture === 'fx_spark_streak' || texture === 'fx_ice_shard' || texture === 'fx_ember';
     p.sprite
       .setTexture(texture)
       .setPosition(x, y)
-      .setRotation(texture === 'fx_spark_streak' ? Math.atan2(vy, vx) : 0)
+      .setRotation(isDirectional ? Math.atan2(vy, vx) : Math.random() * Math.PI * 2)
       .setTint(color)
+      .setBlendMode(blendAdd ? Phaser.BlendModes.ADD : Phaser.BlendModes.NORMAL)
       .setAlpha(1)
       .setScale(scale)
       .setVisible(true);
@@ -6359,7 +7221,7 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
 
   private emitHudSnapshot(force: boolean) {
     if (!this.player) return;
-    const biome = getBiomeForFloor(this.floor);
+    const biome = this.resolveActiveBiome(this.floor);
     const evo = getClassEvolution(this.classId, this.level);
     const keys: Array<'Q' | 'E' | 'R' | 'F'> = ['Q', 'E', 'R', 'F'];
 
@@ -6511,6 +7373,8 @@ export class DungeonScene extends Phaser.Scene implements DungeonController {
               lastSoldAt: this.lastAutoSoldAt,
             }
           : undefined,
+      runId: this.runId,
+      isTestMode: this.runIsTestMode,
     };
 
     this.lastHudSnapshot = snap;

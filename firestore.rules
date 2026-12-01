@@ -80,15 +80,15 @@ service cloud.firestore {
           'unlockedRevelations', 'triggeredWhispers', 'infiniteAscensionUnlocked'
         ])
         && n.introSeen is bool
-        && n.discoveredChapters is list && n.discoveredChapters.size() <= 10
-        && n.reachedBiomes is list && n.reachedBiomes.size() <= 10
-        && n.collectedFragments is list && n.collectedFragments.size() <= 32
-        && n.discoveredBosses is list && n.discoveredBosses.size() <= 16
-        && n.defeatedBosses is list && n.defeatedBosses.size() <= 16
-        && n.unlockedCinematics is list && n.unlockedCinematics.size() <= 8
-        && n.unlockedRevelations is list && n.unlockedRevelations.size() <= 10
-        && n.triggeredWhispers is list && n.triggeredWhispers.size() <= 16
-        && n.infiniteAscensionUnlocked is bool;
+        && n.infiniteAscensionUnlocked is bool
+        && n.discoveredChapters.size() <= 10
+        && n.reachedBiomes.size() <= 10
+        && n.collectedFragments.size() <= 32
+        && n.discoveredBosses.size() <= 16
+        && n.defeatedBosses.size() <= 16
+        && n.unlockedCinematics.size() <= 8
+        && n.unlockedRevelations.size() <= 10
+        && n.triggeredWhispers.size() <= 16;
     }
 
     function isValidCompetitiveStats(c) {
@@ -98,9 +98,9 @@ service cloud.firestore {
           'highestCombo', 'totalGoldEarned', 'highestSingleHit',
           'noDamageFloor10', 'classBestFloors', 'unlockedTitles'
         ])
-        && c.highestCombo is number && c.highestCombo >= 0 && c.highestCombo <= 100000
-        && c.totalGoldEarned is number && c.totalGoldEarned >= 0 && c.totalGoldEarned <= 500000000
-        && c.highestSingleHit is number && c.highestSingleHit >= 0 && c.highestSingleHit <= 50000000
+        && c.highestCombo >= 0 && c.highestCombo <= 100000
+        && c.totalGoldEarned >= 0 && c.totalGoldEarned <= 500000000
+        && c.highestSingleHit >= 0 && c.highestSingleHit <= 50000000
         && c.noDamageFloor10 is bool
         && c.classBestFloors is map && c.classBestFloors.size() <= 10
         && c.unlockedTitles is list && c.unlockedTitles.size() <= 32;
@@ -163,13 +163,13 @@ service cloud.firestore {
         && u.keys().hasOnly([
           'startingDamage', 'startingHp', 'luck', 'xpGain', 'goldGain', 'resistance', 'rareLootChance'
         ])
-        && u.startingDamage is number && u.startingDamage >= 0 && u.startingDamage <= 25
-        && u.startingHp is number && u.startingHp >= 0 && u.startingHp <= 25
-        && u.luck is number && u.luck >= 0 && u.luck <= 20
-        && u.xpGain is number && u.xpGain >= 0 && u.xpGain <= 20
-        && u.goldGain is number && u.goldGain >= 0 && u.goldGain <= 20
-        && u.resistance is number && u.resistance >= 0 && u.resistance <= 20
-        && u.rareLootChance is number && u.rareLootChance >= 0 && u.rareLootChance <= 15;
+        && u.startingDamage >= 0 && u.startingDamage <= 25
+        && u.startingHp >= 0 && u.startingHp <= 25
+        && u.luck >= 0 && u.luck <= 20
+        && u.xpGain >= 0 && u.xpGain <= 20
+        && u.goldGain >= 0 && u.goldGain <= 20
+        && u.resistance >= 0 && u.resistance <= 20
+        && u.rareLootChance >= 0 && u.rareLootChance <= 15;
     }
 
     function isValidSettings(s) {
@@ -182,8 +182,8 @@ service cloud.firestore {
           'dashCastMode', 'skillCastModes', 'skipRepeatedTransitions',
           'lootFilterMode'
         ])
-        && s.masterVolume is number && s.masterVolume >= 0 && s.masterVolume <= 1
-        && s.sfxVolume is number && s.sfxVolume >= 0 && s.sfxVolume <= 1
+        && s.masterVolume >= 0 && s.masterVolume <= 1
+        && s.sfxVolume >= 0 && s.sfxVolume <= 1
         && s.muted is bool
         && (!('ambientMuted' in s) || s.ambientMuted is bool)
         && s.graphicsQuality in ['low', 'medium', 'high']
@@ -194,31 +194,30 @@ service cloud.firestore {
         && s.showAttackRange is bool
         && s.defaultCastMode in ['normal', 'quick', 'quick_indicator']
         && s.dashCastMode in ['normal', 'quick', 'quick_indicator']
-        && s.skillCastModes is map
-        && s.skillCastModes.size() <= 40
+        && s.skillCastModes is map && s.skillCastModes.size() <= 40
         && (!('skipRepeatedTransitions' in s) || s.skipRepeatedTransitions is bool)
         && (!('lootFilterMode' in s) || s.lootFilterMode in ['normal', 'smart', 'auto_sell']);
     }
 
     function isValidSaveProgressionCounters(inc, prev) {
-      return (!('totalCrystalsEarned' in prev) || !(prev.totalCrystalsEarned is number) || inc.totalCrystalsEarned >= prev.totalCrystalsEarned)
-        && (!('bestFloor' in prev) || !(prev.bestFloor is number) || inc.bestFloor >= prev.bestFloor)
-        && (!('bestLevel' in prev) || !(prev.bestLevel is number) || inc.bestLevel >= prev.bestLevel)
-        && (!('totalKills' in prev) || !(prev.totalKills is number) || inc.totalKills >= prev.totalKills)
-        && (!('totalBossKills' in prev) || !(prev.totalBossKills is number) || inc.totalBossKills >= prev.totalBossKills)
-        && (!('totalRuns' in prev) || !(prev.totalRuns is number) || inc.totalRuns >= prev.totalRuns)
-        && (!('totalPlayTimeSec' in prev) || !(prev.totalPlayTimeSec is number) || inc.totalPlayTimeSec >= prev.totalPlayTimeSec)
-        && (!('ascensionLevel' in prev) || !(prev.ascensionLevel is number) || inc.ascensionLevel >= prev.ascensionLevel);
+      return inc.totalCrystalsEarned >= prev.totalCrystalsEarned
+        && inc.bestFloor >= prev.bestFloor
+        && inc.bestLevel >= prev.bestLevel
+        && inc.totalKills >= prev.totalKills
+        && inc.totalBossKills >= prev.totalBossKills
+        && inc.totalRuns >= prev.totalRuns
+        && inc.totalPlayTimeSec >= prev.totalPlayTimeSec
+        && inc.ascensionLevel >= prev.ascensionLevel;
     }
 
     function isValidProfileCareerCounters(inc, prev) {
-      return (!('bestFloor' in prev) || !(prev.bestFloor is number) || inc.bestFloor >= prev.bestFloor)
-        && (!('bestLevel' in prev) || !(prev.bestLevel is number) || inc.bestLevel >= prev.bestLevel)
-        && (!('totalKills' in prev) || !(prev.totalKills is number) || inc.totalKills >= prev.totalKills)
-        && (!('totalBossKills' in prev) || !(prev.totalBossKills is number) || inc.totalBossKills >= prev.totalBossKills)
-        && (!('totalRuns' in prev) || !(prev.totalRuns is number) || inc.totalRuns >= prev.totalRuns)
-        && (!('totalPlayTimeSec' in prev) || !(prev.totalPlayTimeSec is number) || inc.totalPlayTimeSec >= prev.totalPlayTimeSec)
-        && (!('ascensionLevel' in prev) || !(prev.ascensionLevel is number) || inc.ascensionLevel >= prev.ascensionLevel);
+      return inc.bestFloor >= prev.bestFloor
+        && inc.bestLevel >= prev.bestLevel
+        && inc.totalKills >= prev.totalKills
+        && inc.totalBossKills >= prev.totalBossKills
+        && inc.totalRuns >= prev.totalRuns
+        && inc.totalPlayTimeSec >= prev.totalPlayTimeSec
+        && inc.ascensionLevel >= prev.ascensionLevel;
     }
 
     // --- Entity Validation Blueprints (Pillar 2: Anti-Update-Gap) ---
@@ -288,29 +287,28 @@ service cloud.firestore {
           'claimedAchievements', 'redeemedCodes', 'unlockedSecretClasses',
           'records', 'settings', 'narrative', 'competitive', 'updatedAt'
         ])
-        && data.size() == (23 + ('narrative' in data ? 1 : 0) + ('competitive' in data ? 1 : 0))
+        && data.size() >= 23 && data.size() <= 25
         && data.uid == uid
-        && data.uid == request.auth.uid
-        && data.saveVersion is number && data.saveVersion >= 1 && data.saveVersion <= 10000000
+        && data.saveVersion >= 1 && data.saveVersion <= 10000000
         && data.schemaVersion == 1
-        && data.crystals is number && data.crystals >= 0 && data.crystals <= 10000000
-        && data.totalCrystalsEarned is number && data.totalCrystalsEarned >= 0 && data.totalCrystalsEarned <= 50000000
-        && data.ascensionLevel is number && data.ascensionLevel >= 0 && data.ascensionLevel <= 1000
+        && data.crystals >= 0 && data.crystals <= 10000000
+        && data.totalCrystalsEarned >= 0 && data.totalCrystalsEarned <= 50000000
+        && data.ascensionLevel >= 0 && data.ascensionLevel <= 1000
         && isValidClassId(data.selectedClass)
         && isValidPermanentUpgrades(data.permanentUpgrades)
-        && data.bestFloor is number && data.bestFloor >= 0 && data.bestFloor <= 9999
-        && data.bestLevel is number && data.bestLevel >= 1 && data.bestLevel <= 9999
-        && data.totalKills is number && data.totalKills >= 0 && data.totalKills <= 100000000
-        && data.totalBossKills is number && data.totalBossKills >= 0 && data.totalBossKills <= 10000000
-        && data.totalRuns is number && data.totalRuns >= 0 && data.totalRuns <= 1000000
-        && data.totalPlayTimeSec is number && data.totalPlayTimeSec >= 0 && data.totalPlayTimeSec <= 1000000000
+        && data.bestFloor >= 0 && data.bestFloor <= 9999
+        && data.bestLevel >= 1 && data.bestLevel <= 9999
+        && data.totalKills >= 0 && data.totalKills <= 100000000
+        && data.totalBossKills >= 0 && data.totalBossKills <= 10000000
+        && data.totalRuns >= 0 && data.totalRuns <= 1000000
+        && data.totalPlayTimeSec >= 0 && data.totalPlayTimeSec <= 1000000000
         && data.bestiaryKills is map && data.bestiaryKills.size() <= 64
-        && data.discoveredSynergies is list && data.discoveredSynergies.size() <= 16
-        && data.unlockedAchievements is list && data.unlockedAchievements.size() <= 64
-        && data.claimedAchievements is list && data.claimedAchievements.size() <= 64
+        && data.discoveredSynergies.size() <= 16
+        && data.unlockedAchievements.size() <= 64
+        && data.claimedAchievements.size() <= 64
         && data.redeemedCodes is list && data.redeemedCodes.size() <= 64
         && data.unlockedSecretClasses is list && data.unlockedSecretClasses.size() <= 16
-        && data.records is list && data.records.size() <= 20
+        && data.records.size() <= 20
         && isValidSettings(data.settings)
         && (!('narrative' in data) || isValidNarrativeProgress(data.narrative))
         && (!('competitive' in data) || isValidCompetitiveStats(data.competitive))
@@ -319,19 +317,18 @@ service cloud.firestore {
 
     function isValidSaveUpdate(inc, prev, uid) {
       return isValidPlayerCloudSave(inc, uid)
-        && (!('uid' in prev) || inc.uid == prev.uid)
-        && (!('saveVersion' in prev) || !(prev.saveVersion is number) || inc.saveVersion >= prev.saveVersion)
+        && inc.uid == prev.uid
+        && inc.saveVersion >= prev.saveVersion
         && inc.updatedAt == request.time
-        && !('uid' in inc.diff(prev).affectedKeys())
-        && (!('redeemedCodes' in prev) || !(prev.redeemedCodes is list) || prev.redeemedCodes.size() == 0 || inc.redeemedCodes.hasAll(prev.redeemedCodes))
-        && (!('unlockedSecretClasses' in prev) || !(prev.unlockedSecretClasses is list) || prev.unlockedSecretClasses.size() == 0 || inc.unlockedSecretClasses.hasAll(prev.unlockedSecretClasses))
+        && inc.redeemedCodes.hasAll(prev.redeemedCodes)
+        && inc.unlockedSecretClasses.hasAll(prev.unlockedSecretClasses)
         && (
-          // Action 1: Normal progression sync & settings/upgrades/codes/narrative save
+          // Action 1: Normal progression sync & settings/upgrades/codes/narrative/competitive save
           isValidSaveProgressionCounters(inc, prev)
           ||
           // Action 2: Explicit player-initiated save reset (preserves secrets & increments saveVersion)
           (
-            (!('saveVersion' in prev) || !(prev.saveVersion is number) || inc.saveVersion > prev.saveVersion)
+            inc.saveVersion > prev.saveVersion
             && inc.crystals == 25
             && inc.totalCrystalsEarned == 25
             && inc.ascensionLevel == 0

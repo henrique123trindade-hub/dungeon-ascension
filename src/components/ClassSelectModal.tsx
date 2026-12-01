@@ -13,19 +13,26 @@ import {
 interface ClassSelectModalProps {
   selectedClass: ClassId;
   unlockedSecretClasses: ClassId[];
+  adminUnlockAllClasses?: boolean;
   onSelectClass: (id: ClassId) => void;
   onStartWithClass: (id: ClassId) => void;
   onClose: () => void;
 }
 
+const ALL_SECRET_CLASS_IDS: ClassId[] = ['slatt', 'farid', 'baldasso'];
+
 export function ClassSelectModal({
   selectedClass,
   unlockedSecretClasses,
+  adminUnlockAllClasses = false,
   onSelectClass,
   onStartWithClass,
   onClose,
 }: ClassSelectModalProps) {
-  const visibleClasses = getVisibleClasses(unlockedSecretClasses);
+  const effectiveUnlocked = adminUnlockAllClasses
+    ? Array.from(new Set<ClassId>([...unlockedSecretClasses, ...ALL_SECRET_CLASS_IDS]))
+    : unlockedSecretClasses;
+  const visibleClasses = getVisibleClasses(effectiveUnlocked);
   const active =
     visibleClasses.find((cls) => cls.id === selectedClass) ?? visibleClasses[0] ?? CLASSES.warrior;
 
@@ -43,6 +50,8 @@ export function ClassSelectModal({
         <div className="lg:col-span-5 flex flex-col gap-2.5">
           {visibleClasses.map((cls) => {
             const isSelected = cls.id === active.id;
+            const isTempAdminUnlocked =
+              Boolean(cls.secret) && adminUnlockAllClasses && !unlockedSecretClasses.includes(cls.id);
             return (
               <button
                 key={cls.id}
@@ -79,6 +88,11 @@ export function ClassSelectModal({
                         {cls.secret && (
                           <span className="text-[10px] font-mono-num uppercase tracking-wider text-[#f7de9c] border border-[#c084fc]/60 bg-[#2d124c] px-1.5 py-0.5">
                             Secreta
+                          </span>
+                        )}
+                        {isTempAdminUnlocked && (
+                          <span className="text-[10px] font-mono-num uppercase tracking-wider text-[#fda4af] border border-[#f43f5e]/60 bg-[#2a1019] px-1.5 py-0.5">
+                            Teste
                           </span>
                         )}
                       </span>
@@ -144,14 +158,21 @@ export function ClassSelectModal({
                         className={spanFull ? 'sm:col-span-2' : ''}
                         innerClassName="p-2.5 flex items-start gap-2.5"
                       >
-                        <div
-                          className="w-8 h-8 bg-[#0b0912] border border-[#c99a45]/35 flex items-center justify-center shrink-0 mt-0.5"
-                          style={{ color: sk.color }}
-                        >
-                          <SkillIcon skillId={sid} className="w-5 h-5" />
-                        </div>
+                        <SkillIcon
+                          skillId={sid}
+                          framed
+                          level={1}
+                          className="w-10 h-10 mt-0.5"
+                        />
                         <div className="min-w-0">
-                          <div className="text-xs sm:text-sm font-semibold text-[#f7e7c1]">{sk.name}</div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs sm:text-sm font-semibold text-[#f7e7c1] truncate">
+                              {sk.name}
+                            </span>
+                            <span className="text-[10px] font-mono-num uppercase tracking-wider text-[#9c9184] shrink-0">
+                              {sk.type === 'active' ? 'Ativa' : 'Passiva'}
+                            </span>
+                          </div>
                           <div className="text-[11px] text-[#a59b8c] mt-0.5 leading-snug">{sk.description}</div>
                         </div>
                       </RpgPanel>

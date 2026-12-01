@@ -596,9 +596,12 @@ export interface RunHUDSnapshot {
     gold: number;
     lastSoldAt: number;
   };
+  runId?: string;
+  isTestMode?: boolean;
 }
 
 export interface RunSummarySnapshot {
+  runId?: string;
   classId: ClassId;
   evolutionTitle: string;
   floor: number;

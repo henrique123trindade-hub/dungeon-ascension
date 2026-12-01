@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { ShieldAlert } from 'lucide-react';
 import { CLASSES } from '../game/data/classes';
 import { computeLoreCompletion } from '../game/systems/narrativeManager';
 import type { PlayerProfileData, SaveData } from '../game/types';
@@ -33,6 +34,10 @@ interface TitleScreenProps {
   onOpenRedeemCode: () => void;
   onOpenSettings: () => void;
   hasModalOpen: boolean;
+  isAdminVerified?: boolean;
+  isAdminPanelOpen?: boolean;
+  isTestSandboxActive?: boolean;
+  onToggleAdminPanel?: () => void;
 }
 
 export function TitleScreen({
@@ -50,6 +55,10 @@ export function TitleScreen({
   onOpenRedeemCode,
   onOpenSettings,
   hasModalOpen,
+  isAdminVerified = false,
+  isAdminPanelOpen = false,
+  isTestSandboxActive = false,
+  onToggleAdminPanel,
 }: TitleScreenProps) {
   const selectedClass = CLASSES[save.selectedClass];
   const loreStats = computeLoreCompletion(save);
@@ -95,28 +104,56 @@ export function TitleScreen({
 
       {/* Top safe margin: Forged meta telemetry & Account/Settings triggers */}
       <div className="relative z-10 flex items-center justify-between gap-4 px-6 sm:px-12 pt-5 text-xs text-[#cfc3b0]">
-        <div className="rpg-bezel-gold-subtle rpg-chamfer-sm p-[1px] rpg-hud-shadow">
-          <div className="rpg-chamfer-sm bg-[#110d19]/92 px-3.5 py-2 flex items-center gap-3 font-mono-num min-w-0">
-            <span className="flex items-center gap-1.5 text-[#d8b4fe] font-semibold whitespace-nowrap">
-              <CrystalIcon className="w-4 h-4" />
-              <span>{save.crystals} Cristais</span>
-            </span>
-            <span className="text-[#c99a45]/60" aria-hidden="true">◆</span>
-            <span className="whitespace-nowrap text-[#f2ead9]">
-              Melhor Andar: <strong className="text-[#f7de9c]">{save.bestFloor > 0 ? save.bestFloor : '—'}</strong>
-            </span>
-            {save.ascensionLevel > 0 && (
-              <>
-                <span className="text-[#c99a45]/60" aria-hidden="true">◆</span>
-                <span className="text-[#f7de9c] font-semibold whitespace-nowrap">
-                  Ascensão {save.ascensionLevel}
-                </span>
-              </>
-            )}
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="rpg-bezel-gold-subtle rpg-chamfer-sm p-[1px] rpg-hud-shadow">
+            <div className="rpg-chamfer-sm bg-[#110d19]/92 px-3.5 py-2 flex items-center gap-3 font-mono-num min-w-0">
+              <span className="flex items-center gap-1.5 text-[#d8b4fe] font-semibold whitespace-nowrap">
+                <CrystalIcon className="w-4 h-4" />
+                <span>{save.crystals} Cristais</span>
+              </span>
+              <span className="text-[#c99a45]/60" aria-hidden="true">◆</span>
+              <span className="whitespace-nowrap text-[#f2ead9]">
+                Melhor Andar: <strong className="text-[#f7de9c]">{save.bestFloor > 0 ? save.bestFloor : '—'}</strong>
+              </span>
+              {save.ascensionLevel > 0 && (
+                <>
+                  <span className="text-[#c99a45]/60" aria-hidden="true">◆</span>
+                  <span className="text-[#f7de9c] font-semibold whitespace-nowrap">
+                    Ascensão {save.ascensionLevel}
+                  </span>
+                </>
+              )}
+            </div>
           </div>
+
+          {isAdminVerified && isTestSandboxActive && (
+            <div
+              data-testid="title-test-mode-badge"
+              className="px-2.5 py-1.5 bg-[#2a1019]/95 border border-[#f43f5e]/60 text-[10px] font-mono-num font-bold tracking-[0.14em] uppercase text-[#fda4af] whitespace-nowrap"
+            >
+              ADMIN — MODO TESTE
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2.5 shrink-0">
+          {isAdminVerified && onToggleAdminPanel && (
+            <button
+              type="button"
+              data-testid="owner-admin-trigger"
+              onClick={onToggleAdminPanel}
+              aria-label="Abrir Painel Administrativo (F8)"
+              className={`px-3 py-2 flex items-center gap-1.5 border text-[11px] font-mono-num font-bold uppercase tracking-wider transition-colors cursor-pointer ${
+                isAdminPanelOpen
+                  ? 'bg-[#3b1222] border-[#f43f5e] text-[#fecdd3]'
+                  : 'bg-[#1a1123]/95 border-[#c99a45]/60 hover:border-[#f43f5e]/80 text-[#f7de9c]'
+              }`}
+            >
+              <ShieldAlert className="w-4 h-4 text-[#f43f5e]" />
+              <span>Admin</span>
+              <span className="text-[10px] text-[#fda4af]/80">(F8)</span>
+            </button>
+          )}
           <AccountMenuTrigger
             profile={profile}
             loading={authLoading}

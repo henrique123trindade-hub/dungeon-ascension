@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createDefaultSave, validateAndMigrateSave } from './src/game/systems/saveManager';
 
 const rulesContent = fs.readFileSync(path.resolve(process.cwd(), 'firestore.rules'), 'utf8');
 const blueprint = JSON.parse(
@@ -78,3 +79,106 @@ test('Global leaderboards enforce anti-cheat token, legitimacy flag, monotonic s
   assert.match(rulesContent, /match \/leaderboards\/\{boardId\}\/entries\/\{uid\}[\s\S]*?allow delete:\s*if false;/);
   assert.ok('LeaderboardEntry' in blueprint.entities);
 });
+
+function extractHasOnlyKeys(fnName: string): string[] {
+  const fnIdx = rulesContent.indexOf(`function ${fnName}`);
+  assert.ok(fnIdx >= 0, `Missing function ${fnName} in firestore.rules`);
+  const slice = rulesContent.slice(fnIdx, fnIdx + 1200);
+  const match = slice.match(/hasOnly\(\[([\s\S]*?)\]\)/);
+  assert.ok(match, `Missing hasOnly([...]) in ${fnName}`);
+  return Array.from(match[1].matchAll(/'([^']+)'/g), (m) => m[1]);
+}
+
+test('Cloud save payload schemas match firestore.rules hasOnly allowlists 1:1 (including ambientMuted, lootFilterMode, narrative, competitive)', () => {
+  const defaultSave = validateAndMigrateSave(createDefaultSave());
+
+  // 1. Settings parity (15 keys including ambientMuted and lootFilterMode)
+  const allowedSettingsKeys = extractHasOnlyKeys('isValidSettings');
+  const actualSettingsKeys = Object.keys(defaultSave.settings);
+  assert.ok(allowedSettingsKeys.includes('ambientMuted'), 'ambientMuted must be allowed in isValidSettings');
+  assert.match(rulesContent, /\(!\('ambientMuted' in s\) \|\| s\.ambientMuted is bool\)/);
+  for (const key of actualSettingsKeys) {
+    assert.ok(
+      allowedSettingsKeys.includes(key),
+      `Settings key "${key}" is emitted by client save but missing from firestore.rules isValidSettings.hasOnly`
+    );
+  }
+  assert.equal(actualSettingsKeys.length, allowedSettingsKeys.length);
+
+  // 2. Permanent upgrades parity (7 keys)
+  const allowedUpgradeKeys = extractHasOnlyKeys('isValidPermanentUpgrades');
+  const actualUpgradeKeys = Object.keys(defaultSave.permanentUpgrades);
+  assert.deepEqual([...actualUpgradeKeys].sort(), [...allowedUpgradeKeys].sort());
+
+  // 3. Narrative progress parity (10 keys)
+  const allowedNarrativeKeys = extractHasOnlyKeys('isValidNarrativeProgress');
+  const actualNarrativeKeys = Object.keys(defaultSave.narrative);
+  assert.deepEqual([...actualNarrativeKeys].sort(), [...allowedNarrativeKeys].sort());
+
+  // 4. Competitive stats parity (6 keys)
+  const allowedCompetitiveKeys = extractHasOnlyKeys('isValidCompetitiveStats');
+  const actualCompetitiveKeys = Object.keys(defaultSave.competitive ?? {});
+  assert.deepEqual([...actualCompetitiveKeys].sort(), [...allowedCompetitiveKeys].sort());
+
+  // 5. Top-level PlayerCloudSave parity (25 keys)
+  const allowedSaveKeys = extractHasOnlyKeys('isValidPlayerCloudSave');
+  assert.equal(allowedSaveKeys.length, 25);
+  const cloudSaveSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/game/systems/cloudSaveService.ts'),
+    'utf8'
+  );
+  const payloadBlockMatch = cloudSaveSource.match(
+    /export function buildSaveDocPayload[\s\S]*?return \{([\s\S]*?)\n  \};/
+  );
+  assert.ok(payloadBlockMatch, 'Could not locate buildSaveDocPayload return object');
+  // Verify every top-level key in buildSaveDocPayload is allowed by isValidPlayerCloudSave
+  for (const key of allowedSaveKeys) {
+    const keyRegex = new RegExp(`\\b${key}\\b`);
+    assert.ok(
+      keyRegex.test(payloadBlockMatch[1]),
+      `Expected key "${key}" in buildSaveDocPayload to match firestore.rules`
+    );
+  }
+});
+
+test('private/save update rules stay safely under Firestore 1,000-expression evaluation limit', () => {
+  const fns = [
+    'isSignedIn',
+    'isVerifiedUser',
+    'isVerifiedOwner',
+    'isValidId',
+    'isValidClassId',
+    'isValidPermanentUpgrades',
+    'isValidSettings',
+    'isValidNarrativeProgress',
+    'isValidCompetitiveStats',
+    'isValidPlayerCloudSave',
+    'isValidSaveProgressionCounters',
+    'isValidSaveUpdate',
+  ];
+
+  let worstCaseAstNodes = 0;
+  for (const fn of fns) {
+    const re = new RegExp(`function ${fn}\\([^)]*\\)\\s*\\{[\\s\\S]*?\\n    \\}`);
+    const match = rulesContent.match(re);
+    assert.ok(match, `Missing expected helper function ${fn} in firestore.rules`);
+    const body = match[0]
+      .slice(match[0].indexOf('{') + 1, match[0].lastIndexOf('}'))
+      .replace(/\/\/.*/g, '')
+      .replace(/\breturn\b/g, '');
+    const nodes =
+      body.match(/[a-zA-Z_][a-zA-Z0-9_]*|'[^']*'|[0-9]+|&&|\|\||==|!=|>=|<=|>|<|\?|:|!|\+|\[/g) ?? [];
+    worstCaseAstNodes += nodes.length;
+  }
+
+  assert.ok(
+    worstCaseAstNodes < 850,
+    `private/save update rules evaluated ${worstCaseAstNodes} worst-case AST nodes — too close to Firestore's 1,000-expression cap`
+  );
+  // Ensure expensive Map.diff() is not invoked inside isValidSaveUpdate
+  const updateFn = rulesContent.match(/function isValidSaveUpdate\([\s\S]*?\n    \}/);
+  assert.ok(updateFn, 'Missing isValidSaveUpdate');
+  assert.doesNotMatch(updateFn[0], /\.diff\(/, 'isValidSaveUpdate should not call expensive Map.diff()');
+});
+
+

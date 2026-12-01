@@ -289,7 +289,7 @@ function sanitizeCompetitivePayload(raw?: CompetitiveStats): CompetitiveStats {
   };
 }
 
-function buildSaveDocPayload(
+export function buildSaveDocPayload(
   uid: string,
   saveInput: SaveData,
   preservedRawLists?: { redeemedCodes?: unknown; unlockedSecretClasses?: unknown }
@@ -947,7 +947,9 @@ export async function syncCloudSave(
           recordsCount: payload.records.length,
           bestiaryCount: Object.keys(payload.bestiaryKills).length,
           settingsKeyCount: Object.keys(payload.settings).length,
+          settingsKeys: Object.keys(payload.settings).sort(),
           narrativeKeyCount: Object.keys(payload.narrative).length,
+          competitiveKeyCount: Object.keys(payload.competitive).length,
         };
 
         // Write full validated schema document (evaluates allow update on existing doc)

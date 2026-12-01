@@ -984,6 +984,7 @@ export function generateLevelUpOptions(params: {
   playerLevel?: number;
   classId?: ClassId;
   currentMods?: StatModifiers;
+  forcedRarity?: Rarity;
   rng?: () => number;
 }): UpgradeOption[] {
   const rng = params.rng ?? Math.random;
@@ -999,7 +1000,7 @@ export function generateLevelUpOptions(params: {
 
   // Build 3 varied choices: guarantee at least 1 skill option if eligible
   for (let i = 0; i < 3; i++) {
-    const rarity = rollRarity(params.luck, undefined, rng);
+    const rarity = params.forcedRarity ?? rollRarity(params.luck, undefined, rng);
     const rarityMult = RARITY_META[rarity].statMult;
 
     const wantSkill =
@@ -1117,6 +1118,44 @@ export function generateLevelUpOptions(params: {
   }
 
   return options;
+}
+
+/**
+ * Builds the full catalog of stat and special multiplier Power-Ups at a chosen rarity
+ * for owner-only Admin testing.
+ */
+export function buildAdminPowerUpCatalog(rarity: Rarity): UpgradeOption[] {
+  const rarityMult = RARITY_META[rarity].statMult;
+  const statOptions: UpgradeOption[] = STAT_TEMPLATES.map((tpl) => {
+    const applied = tpl.apply(tpl.baseValue * rarityMult);
+    return {
+      id: `admin_stat_${tpl.key}_${rarity}`,
+      kind: 'stat',
+      rarity,
+      title: tpl.title,
+      subtitle: 'Aprimoramento de Atributo',
+      description: applied.desc,
+      statDelta: applied.delta,
+    };
+  });
+
+  const multOptions: UpgradeOption[] = SPECIAL_MULTIPLIERS.map((m) => {
+    const boostedFactor =
+      rarity === 'mythic'
+        ? Number((1 + (m.factor - 1) * BALANCE_CONFIG.multiplierStacking.mythicFactorBoost).toFixed(2))
+        : m.factor;
+    return {
+      id: `admin_mult_${m.id}_${rarity}`,
+      kind: 'multiplier',
+      rarity,
+      title: m.title,
+      subtitle: m.subtitle,
+      description: m.desc,
+      multDelta: { field: m.field, factor: boostedFactor },
+    };
+  });
+
+  return [...statOptions, ...multOptions];
 }
 
 export const EQUIPMENT_SLOT_LABELS: Record<EquipmentSlot, string> = {

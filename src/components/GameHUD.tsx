@@ -1,5 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
+import { ShieldAlert } from 'lucide-react';
 import { CLASSES } from '../game/data/classes';
+import { getSkillEvolutionTier, SKILLS, SYNERGIES } from '../game/data/skills';
+import {
+  getSkillFrameSpec,
+  getSkillVisualGrade,
+  getSkillVisualTier,
+  isSkillPartOfActiveSynergy,
+} from '../game/data/skillVisuals';
 import { phaserBridge } from '../game/phaser/PhaserBridge';
 import type { LootHintNotification, LootToastNotification } from '../game/systems/lootDiscovery';
 import type { NarrativeOverlayPayload, RunHUDSnapshot, SettingsData } from '../game/types';
@@ -7,7 +15,7 @@ import {
   AudioIcon,
   ClassIcon,
   CrystalIcon,
-  DashIcon,
+  DashSkillArt,
   GoldCoinIcon,
   InventoryIcon,
   PauseIcon,
@@ -17,6 +25,7 @@ import {
   SkillIcon,
   SkillsIcon,
   SkullBossIcon,
+  SynergyIcon,
 } from './Icons';
 import { LootHintBanner, LootToastStack } from './LootFeedbackOverlay';
 import { RpgIconButton } from './ui/RpgPrimitives';
@@ -35,6 +44,9 @@ interface GameHUDProps {
   onToggleMute: () => void;
   onOpenSettings: () => void;
   onOpenPause: () => void;
+  isAdminVerified?: boolean;
+  isAdminPanelOpen?: boolean;
+  onToggleAdminPanel?: () => void;
 }
 
 export function GameHUD({
@@ -51,12 +63,21 @@ export function GameHUD({
   onToggleMute,
   onOpenSettings,
   onOpenPause,
+  isAdminVerified = false,
+  isAdminPanelOpen = false,
+  onToggleAdminPanel,
 }: GameHUDProps) {
   const [ghostHpPct, setGhostHpPct] = useState(100);
   const [bossGhostPct, setBossGhostPct] = useState(100);
   const [hitFlash, setHitFlash] = useState(false);
   const [dismissedNoticeId, setDismissedNoticeId] = useState<number | null>(null);
+  const [castFlashKeys, setCastFlashKeys] = useState<Record<string, number>>({});
+  const [readyFlashKeys, setReadyFlashKeys] = useState<Record<string, number>>({});
+  const [evolveBurstKeys, setEvolveBurstKeys] = useState<Record<string, number>>({});
   const prevDamageAtRef = useRef(0);
+  const prevSlotCooldownsRef = useRef<Record<string, number>>({});
+  const prevSkillTiersRef = useRef<Record<string, number>>({});
+  const prevSynergyCountRef = useRef(0);
 
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
   const xpPct = Math.max(0, Math.min(100, (hud.xp / Math.max(1, hud.xpToNext)) * 100));
@@ -92,6 +113,119 @@ export function GameHUD({
       return () => window.clearTimeout(id);
     }
   }, [hud.lastDamagedAt]);
+
+  // Detect fresh skill casts, dash activations, and cooldown completion for combat feedback
+  useEffect(() => {
+    const prev = prevSlotCooldownsRef.current;
+    const triggeredCast: string[] = [];
+    const triggeredReady: string[] = [];
+
+    for (const slot of hud.activeSlots) {
+      const prevCd = prev[slot.key] ?? 0;
+      if (slot.skillId && slot.cooldownRemaining > prevCd + 0.15) {
+        triggeredCast.push(slot.key);
+      } else if (slot.skillId && prevCd > 0.08 && slot.cooldownRemaining <= 0.05) {
+        triggeredReady.push(slot.key);
+      }
+      prev[slot.key] = slot.cooldownRemaining;
+    }
+
+    const prevDash = prev.ESP ?? 0;
+    if (hud.dashCooldown > prevDash + 0.12) {
+      triggeredCast.push('ESP');
+    } else if (prevDash > 0.08 && hud.dashCooldown <= 0.05) {
+      triggeredReady.push('ESP');
+    }
+    prev.ESP = hud.dashCooldown;
+
+    if (triggeredCast.length === 0 && triggeredReady.length === 0) return;
+    const now = Date.now();
+    const timers: number[] = [];
+
+    if (triggeredCast.length > 0) {
+      setCastFlashKeys((cur) => {
+        const next = { ...cur };
+        for (const k of triggeredCast) next[k] = now;
+        return next;
+      });
+      timers.push(
+        window.setTimeout(() => {
+          setCastFlashKeys((cur) => {
+            const next = { ...cur };
+            for (const k of triggeredCast) {
+              if (next[k] === now) delete next[k];
+            }
+            return next;
+          });
+        }, 420)
+      );
+    }
+
+    if (triggeredReady.length > 0) {
+      setReadyFlashKeys((cur) => {
+        const next = { ...cur };
+        for (const k of triggeredReady) next[k] = now;
+        return next;
+      });
+      timers.push(
+        window.setTimeout(() => {
+          setReadyFlashKeys((cur) => {
+            const next = { ...cur };
+            for (const k of triggeredReady) {
+              if (next[k] === now) delete next[k];
+            }
+            return next;
+          });
+        }, 460)
+      );
+    }
+
+    return () => {
+      for (const t of timers) window.clearTimeout(t);
+    };
+  }, [hud.activeSlots, hud.dashCooldown]);
+
+  // Detect skill evolution tier-ups or new synergy activations for visual celebration burst
+  useEffect(() => {
+    const prevTiers = prevSkillTiersRef.current;
+    const evolvedIds: string[] = [];
+
+    for (const [sid, lv] of Object.entries(hud.skills)) {
+      if (!lv || lv <= 0) continue;
+      const tier = getSkillVisualTier(sid as keyof typeof SKILLS, lv);
+      const oldTier = prevTiers[sid] ?? 0;
+      if (oldTier > 0 && tier > oldTier) {
+        evolvedIds.push(sid);
+      }
+      prevTiers[sid] = tier;
+    }
+
+    if (hud.activeSynergies.length > prevSynergyCountRef.current) {
+      for (const synId of hud.activeSynergies) {
+        const syn = SYNERGIES.find((s) => s.id === synId);
+        if (syn) evolvedIds.push(...syn.requiresSkills);
+      }
+    }
+    prevSynergyCountRef.current = hud.activeSynergies.length;
+
+    if (evolvedIds.length === 0) return;
+    const now = Date.now();
+    setEvolveBurstKeys((cur) => {
+      const next = { ...cur };
+      for (const id of evolvedIds) next[id] = now;
+      return next;
+    });
+    const timer = window.setTimeout(() => {
+      setEvolveBurstKeys((cur) => {
+        const next = { ...cur };
+        for (const id of evolvedIds) {
+          if (next[id] === now) delete next[id];
+        }
+        return next;
+      });
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [hud.skills, hud.activeSynergies]);
 
   const cls = CLASSES[hud.classId];
   const lowHpCritical = hpPct > 0 && hpPct <= 28;
@@ -477,6 +611,15 @@ export function GameHUD({
                   {hud.autoSellSummary.count === 1 ? 'item' : 'itens'} · +{hud.autoSellSummary.gold}g
                 </div>
               )}
+              {isAdminVerified && hud.isTestMode && (
+                <div
+                  data-testid="hud-test-mode-badge"
+                  className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 bg-[#2a1019] border border-[#f43f5e]/60 text-[10px] font-mono-num font-bold tracking-[0.12em] uppercase text-[#fda4af]"
+                >
+                  <ShieldAlert className="w-3 h-3 text-[#f43f5e]" />
+                  <span>ADMIN — MODO TESTE</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -660,6 +803,25 @@ export function GameHUD({
               onOpenPause();
             }}
           />
+          {isAdminVerified && onToggleAdminPanel && (
+            <RpgIconButton
+              size="lg"
+              tabIndex={-1}
+              data-hud-surface="true"
+              data-testid="hud-admin-button"
+              aria-label="Painel Administrativo (F8)"
+              tooltipTitle="Console Administrativo"
+              tooltipDesc="Abre ou fecha as ferramentas de desenvolvedor do proprietário (F8)."
+              hotkey="F8"
+              active={isAdminPanelOpen}
+              icon={<ShieldAlert className="w-6 h-6 text-[#fda4af]" />}
+              onClick={(e) => {
+                e.stopPropagation();
+                e.currentTarget.blur();
+                onToggleAdminPanel();
+              }}
+            />
+          )}
         </div>
       </div>
 
@@ -785,24 +947,54 @@ export function GameHUD({
 
           {Object.entries(hud.skills)
             .filter(([sid, lv]) => lv > 0 && !hud.activeSlots.some((s) => s.skillId === sid))
-            .slice(0, 5)
-            .map(([sid, lv]) => (
-              <span
-                key={sid}
-                title={`Passiva · Grau ${lv}`}
-                className="rpg-bezel-iron rpg-chamfer-xs p-[1px] inline-flex"
-              >
-                <span className="rpg-chamfer-xs inline-flex items-center gap-1 text-[10px] font-mono-num text-[#d8b4fe] bg-[#130e1e] px-2 py-0.5 hud-text-shadow">
-                  <SkillIcon skillId={sid as keyof typeof hud.skills} className="w-3.5 h-3.5 text-[#f7de9c]" />
-                  <span>P{lv}</span>
+            .slice(0, 6)
+            .map(([sid, lv]) => {
+              const skillId = sid as keyof typeof SKILLS;
+              const tierInfo = getSkillEvolutionTier(skillId, lv);
+              const empowered = isSkillPartOfActiveSynergy(skillId, hud.activeSynergies);
+              return (
+                <span
+                  key={sid}
+                  title={`${tierInfo.name} (Passiva · Nv.${lv}) — ${tierInfo.description}`}
+                  className="rpg-bezel-iron rpg-chamfer-xs p-[1px] inline-flex rpg-hud-shadow"
+                >
+                  <span className="rpg-chamfer-xs inline-flex items-center gap-1.5 text-[10px] font-mono-num text-[#f2e8d4] bg-[#120d1d]/95 pl-0.5 pr-2 py-0.5 hud-text-shadow">
+                    <SkillIcon
+                      skillId={skillId}
+                      level={lv}
+                      hasSynergy={empowered}
+                      justEvolved={Boolean(evolveBurstKeys[sid])}
+                      framed
+                      className="w-5 h-5"
+                    />
+                    <span className="font-bold text-[#f7de9c]">Nv.{lv}</span>
+                  </span>
                 </span>
-              </span>
-            ))}
+              );
+            })}
 
           {hud.activeSynergies.length > 0 && (
-            <span className="rpg-bezel-arcane rpg-chamfer-xs p-[1px] inline-flex">
-              <span className="rpg-chamfer-xs text-[11px] font-mono-num font-semibold text-[#f3d4ff] bg-[#2a1149] px-2 py-0.5 hud-text-shadow">
-                ◆ {hud.activeSynergies.length} Sinergia{hud.activeSynergies.length > 1 ? 's' : ''}
+            <span
+              className="rpg-bezel-arcane rpg-chamfer-xs p-[1px] inline-flex rpg-hud-shadow"
+              title={hud.activeSynergies
+                .map((id) => SYNERGIES.find((s) => s.id === id)?.name ?? id)
+                .join(' · ')}
+            >
+              <span className="rpg-chamfer-xs inline-flex items-center gap-1.5 text-[11px] font-mono-num font-semibold text-[#f3d4ff] bg-[#240e3f]/95 pl-1 pr-2 py-0.5 hud-text-shadow">
+                <span className="inline-flex items-center -space-x-1">
+                  {hud.activeSynergies.slice(0, 3).map((synId) => (
+                    <SynergyIcon
+                      key={synId}
+                      synergyId={synId}
+                      active
+                      framed={false}
+                      className="w-4 h-4 ring-1 ring-[#f7de9c]/60"
+                    />
+                  ))}
+                </span>
+                <span>
+                  {hud.activeSynergies.length} Sinergia{hud.activeSynergies.length > 1 ? 's' : ''}
+                </span>
               </span>
             </span>
           )}
@@ -821,10 +1013,25 @@ export function GameHUD({
               {hud.activeSlots.map((slot, idx) => {
                 const cdRatio =
                   slot.skillId && slot.cooldownTotal > 0
-                    ? Math.min(1, slot.cooldownRemaining / slot.cooldownTotal)
+                    ? Math.min(1, Math.max(0, slot.cooldownRemaining / slot.cooldownTotal))
                     : 0;
-                const ready = Boolean(slot.skillId && slot.cooldownRemaining <= 0.05);
+                const onCooldown = Boolean(slot.skillId && slot.cooldownRemaining > 0.05);
+                const ready = Boolean(slot.skillId && !onCooldown);
                 const isAiming = hud.activeCastSlot === idx;
+                const justCast = Boolean(castFlashKeys[slot.key]);
+                const justEvolved = Boolean(slot.skillId && evolveBurstKeys[slot.skillId]);
+                const hasSynergy = Boolean(
+                  slot.skillId && isSkillPartOfActiveSynergy(slot.skillId, hud.activeSynergies)
+                );
+                const tier = slot.skillId ? getSkillVisualTier(slot.skillId, Math.max(1, slot.level)) : 1;
+                const grade = slot.skillId
+                  ? getSkillVisualGrade({ skillId: slot.skillId, level: slot.level, hasSynergy })
+                  : 'base';
+                const frameSpec = slot.skillId ? getSkillFrameSpec(grade, slot.color, tier) : null;
+                const cdDeg = Math.round(cdRatio * 360);
+                const tierInfo = slot.skillId
+                  ? getSkillEvolutionTier(slot.skillId, Math.max(1, slot.level))
+                  : null;
 
                 return (
                   <button
@@ -832,59 +1039,185 @@ export function GameHUD({
                     type="button"
                     tabIndex={-1}
                     disabled={!slot.skillId}
+                    data-testid={`hud-skill-slot-${slot.key}`}
+                    data-skill-ready={ready ? 'true' : 'false'}
+                    data-skill-grade={slot.skillId ? grade : 'empty'}
                     onClick={(e) => {
                       e.currentTarget.blur();
                       phaserBridge.getController()?.castSkillSlot(idx);
                     }}
-                    title={slot.skillId ? `${slot.name} (Nv.${slot.level})` : `Espaço ${slot.key} vazio`}
+                    title={
+                      slot.skillId && tierInfo
+                        ? `${tierInfo.name} (Nv.${slot.level} · Estágio ${tier}) — ${tierInfo.description}`
+                        : `Espaço ${slot.key} vazio`
+                    }
                     aria-label={slot.skillId ? `Usar ${slot.name} (${slot.key})` : `Espaço ${slot.key} vazio`}
-                    className={`relative rpg-chamfer-sm p-[1.5px] transition-all duration-150 ${
+                    className={`relative rpg-chamfer-sm p-[2px] transition-all duration-150 ${
+                      justCast ? 'animate-skill-cast' : ''
+                    } ${
                       slot.skillId
                         ? isAiming
-                          ? 'bg-gradient-to-b from-[#bbf7d0] via-[#4ade80] to-[#16a34a] cursor-pointer -translate-y-0.5'
+                          ? 'cursor-pointer -translate-y-0.5'
                           : ready
-                            ? 'bg-gradient-to-b from-[#fae2a0] via-[#c9963d] to-[#8a5e1d] hover:from-[#fff3c7] hover:via-[#d8a6ff] hover:to-[#9333ea] cursor-pointer hover:-translate-y-0.5 active:translate-y-0'
-                            : 'bg-gradient-to-b from-[#554e63] to-[#2b2636] cursor-default'
-                        : 'bg-[#2a2435]/75 opacity-55 cursor-default'
+                            ? 'cursor-pointer hover:-translate-y-0.5 active:translate-y-0'
+                            : 'cursor-default'
+                        : 'opacity-50 cursor-default'
                     }`}
+                    style={{
+                      background: !slot.skillId
+                        ? '#2a2435'
+                        : isAiming
+                          ? 'linear-gradient(180deg, #bbf7d0 0%, #4ade80 50%, #16a34a 100%)'
+                          : ready && frameSpec
+                            ? frameSpec.borderGradient
+                            : 'linear-gradient(180deg, #4b4458 0%, #241f2e 100%)',
+                      boxShadow:
+                        slot.skillId && ready && !isAiming && frameSpec
+                          ? frameSpec.outerGlow !== 'none'
+                            ? frameSpec.outerGlow
+                            : `0 0 10px ${slot.color}38`
+                          : isAiming
+                            ? '0 0 14px rgba(74, 222, 128, 0.58)'
+                            : 'none',
+                    }}
                   >
                     <span
-                      className={`relative rpg-chamfer-sm w-12 h-12 sm:w-[56px] sm:h-[56px] flex flex-col items-center justify-center overflow-hidden ${
-                        slot.skillId
-                          ? isAiming
-                            ? 'bg-gradient-to-b from-[#1e3a2d] to-[#101f19]'
-                            : ready
-                              ? 'bg-gradient-to-b from-[#2a1746] via-[#1a1129] to-[#100b1a]'
-                              : 'bg-[#100d17]'
-                          : 'bg-[#0b0910]'
+                      className={`relative rpg-chamfer-sm w-12 h-12 sm:w-[58px] sm:h-[58px] flex items-center justify-center overflow-hidden ${
+                        slot.skillId ? 'bg-[#0c0814]' : 'bg-[#09070f]'
                       }`}
-                      style={
-                        ready && slot.skillId && !isAiming
-                          ? { boxShadow: `inset 0 -3px 0 ${slot.color}cc, inset 0 0 14px ${slot.color}24` }
-                          : undefined
-                      }
                     >
-                      {slot.skillId && (
-                        <span style={{ color: ready ? slot.color : '#665e73' }}>
-                          <SkillIcon skillId={slot.skillId} className="w-6 h-6" />
-                        </span>
+                      {slot.skillId ? (
+                        <>
+                          <SkillIcon
+                            skillId={slot.skillId}
+                            level={slot.level}
+                            hasSynergy={hasSynergy}
+                            dimmed={onCooldown}
+                            ready={ready}
+                            className="w-full h-full rounded-none"
+                          />
+
+                          {/* Subtle inner beveled metallic rim & readiness bottom glow */}
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-0"
+                            style={{
+                              boxShadow: ready
+                                ? `inset 0 0 0 1px ${frameSpec?.innerRingColor ?? 'rgba(247, 222, 156, 0.35)'}, inset 0 -14px 18px rgba(5, 3, 10, 0.72), inset 0 -2px 0 ${slot.color}dd`
+                                : 'inset 0 0 14px rgba(4, 3, 8, 0.85)',
+                            }}
+                          />
+
+                          {/* Evolution sheen glint for Tier 2/3 & Legendary/Mythic skills when ready */}
+                          {ready && frameSpec?.showGlint && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 skill-evo-glint"
+                              style={{
+                                background:
+                                  grade === 'mythic'
+                                    ? 'linear-gradient(105deg, transparent 0%, rgba(255, 244, 214, 0.42) 45%, rgba(232, 121, 249, 0.34) 62%, transparent 100%)'
+                                    : 'linear-gradient(105deg, transparent 0%, rgba(255, 244, 214, 0.32) 50%, transparent 100%)',
+                              }}
+                            />
+                          )}
+
+                          {/* Synergy empowerment diamond gem */}
+                          {ready && hasSynergy && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute top-1 right-1 w-2 h-2 rotate-45 border border-[#fff4cc]/90"
+                              style={{
+                                background: 'linear-gradient(135deg, #f5d0fe, #a855f7)',
+                                boxShadow: '0 0 6px rgba(216, 180, 254, 0.95)',
+                              }}
+                            />
+                          )}
+
+                          {/* Cast Activation or Cooldown-Ready Flash Ring */}
+                          {(justCast || Boolean(readyFlashKeys[slot.key])) && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 animate-skill-cast-ring"
+                              style={{
+                                background: justCast
+                                  ? `radial-gradient(circle, rgba(255, 252, 238, 0.76) 0%, ${slot.color}66 48%, transparent 78%)`
+                                  : `radial-gradient(circle, rgba(255, 249, 219, 0.65) 0%, rgba(247, 222, 156, 0.35) 55%, transparent 80%)`,
+                              }}
+                            />
+                          )}
+
+                          {/* Evolution / Synergy Unlock Burst */}
+                          {justEvolved && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 animate-skill-upgrade-burst"
+                              style={{
+                                background:
+                                  'radial-gradient(circle, rgba(255, 249, 219, 0.94) 0%, rgba(232, 121, 249, 0.56) 52%, transparent 82%)',
+                              }}
+                            />
+                          )}
+
+                          {/* Radial Clock-Sweep Cooldown Overlay */}
+                          {onCooldown && (
+                            <div
+                              data-testid={`hud-skill-cd-${slot.key}`}
+                              className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                              style={{
+                                background: `conic-gradient(from 0deg, rgba(6, 4, 12, 0.74) 0deg ${Math.max(0, cdDeg - 3)}deg, rgba(247, 222, 156, 0.62) ${Math.max(0, cdDeg - 3)}deg ${cdDeg}deg, rgba(6, 4, 12, 0.1) ${cdDeg}deg 360deg)`,
+                              }}
+                            >
+                              <span
+                                className="font-mono-num text-[13px] sm:text-sm font-bold text-[#fff4d2] tracking-tight leading-none"
+                                style={{
+                                  textShadow: '0 1px 4px rgba(0,0,0,0.98), 0 0 8px rgba(0,0,0,0.95)',
+                                }}
+                              >
+                                {slot.cooldownRemaining >= 10
+                                  ? Math.ceil(slot.cooldownRemaining)
+                                  : slot.cooldownRemaining.toFixed(1)}
+                              </span>
+                            </div>
+                          )}
+
+                          {/* Evolution Tier Pips (bottom-left) */}
+                          {tier >= 2 && !onCooldown && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute bottom-1 left-1 flex items-center gap-[2.5px] px-1 py-[1.5px] bg-[#07050c]/80"
+                            >
+                              {[1, 2, 3].map((pip) => (
+                                <span
+                                  key={pip}
+                                  className="w-[3.5px] h-[3.5px] rotate-45"
+                                  style={{
+                                    backgroundColor:
+                                      pip <= tier
+                                        ? grade === 'mythic'
+                                          ? '#f5d0fe'
+                                          : tier === 3
+                                            ? '#fef08a'
+                                            : slot.color
+                                        : 'rgba(148, 138, 162, 0.3)',
+                                  }}
+                                />
+                              ))}
+                            </span>
+                          )}
+                        </>
+                      ) : (
+                        <span className="w-2 h-2 rotate-45 border border-[#564c66]/55 bg-[#161121]" />
                       )}
 
-                      {/* Cooldown Sweep Overlay */}
-                      {cdRatio > 0 && (
-                        <div
-                          className="absolute inset-x-0 bottom-0 bg-[#07050c]/86 border-t border-[#f7de9c]/45 flex items-center justify-center font-mono-num text-[11px] font-bold text-[#f7de9c]"
-                          style={{ height: `${cdRatio * 100}%` }}
-                        >
-                          {slot.cooldownRemaining.toFixed(1)}
-                        </div>
-                      )}
-
-                      <span className="absolute top-1 left-1.5 font-mono-num text-[10px] text-[#d7ccb8] font-bold leading-none">
+                      {/* Keycap Plaque */}
+                      <span className="pointer-events-none absolute top-0.5 left-0.5 px-1 py-[1px] bg-[#08060e]/82 border border-[#c99a45]/35 font-mono-num text-[9px] text-[#f4e4c1] font-bold leading-none">
                         {slot.key}
                       </span>
+
+                      {/* Level Badge */}
                       {slot.level > 0 && (
-                        <span className="absolute bottom-1 right-1.5 font-mono-num text-[10px] font-bold text-[#f7de9c] leading-none">
+                        <span className="pointer-events-none absolute bottom-0.5 right-0.5 px-1 py-[1px] bg-[#08060e]/85 font-mono-num text-[9px] font-bold text-[#f7de9c] leading-none">
                           {slot.level}
                         </span>
                       )}
@@ -896,45 +1229,91 @@ export function GameHUD({
               <div className="w-px h-10 bg-gradient-to-b from-transparent via-[#c99a45]/60 to-transparent mx-0.5" />
 
               {/* Arcane-Violet Rim Space Dash Socket (ESP) */}
-              <button
-                type="button"
-                tabIndex={-1}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  phaserBridge.getController()?.triggerDash();
-                }}
-                aria-label="Esquiva (Espaço)"
-                className={`relative rpg-chamfer-sm p-[1.5px] transition-all duration-150 cursor-pointer ${
-                  hud.activeCastSlot === -1
-                    ? 'bg-gradient-to-b from-[#bbf7d0] via-[#4ade80] to-[#16a34a]'
-                    : hud.dashCooldown <= 0.05
-                      ? 'bg-gradient-to-b from-[#f7de9c] via-[#c084fc] to-[#7c3aed] hover:-translate-y-0.5 active:translate-y-0'
-                      : 'bg-gradient-to-b from-[#6b508a] to-[#2c1f3d]'
-                }`}
-              >
-                <span
-                  className="relative rpg-chamfer-sm w-12 h-12 sm:w-[56px] sm:h-[56px] flex flex-col items-center justify-center overflow-hidden"
-                  style={{
-                    background:
-                      hud.dashCooldown <= 0.05
-                        ? 'linear-gradient(180deg, #4b1a82 0%, #2b0f4d 58%, #1a092f 100%)'
-                        : '#120d1c',
-                  }}
-                >
-                  <DashIcon className="w-6 h-6 mt-1.5" />
-                  {hud.dashCooldown > 0.05 && (
-                    <div
-                      className="absolute inset-x-0 bottom-0 bg-[#07050c]/86 border-t border-[#e9d5ff]/45 flex items-center justify-center font-mono-num text-[11px] font-bold text-[#e9d5ff]"
-                      style={{ height: `${Math.min(100, (hud.dashCooldown / hud.dashCooldownMax) * 100)}%` }}
-                    >
-                      {hud.dashCooldown.toFixed(1)}
-                    </div>
-                  )}
-                  <span className="absolute top-1 left-1.5 font-mono-num text-[9px] text-[#e9d5ff] font-bold leading-none">
-                    ESP
-                  </span>
-                </span>
-              </button>
+              {(() => {
+                const dashOnCd = hud.dashCooldown > 0.05;
+                const dashReady = !dashOnCd;
+                const dashRatio = dashOnCd
+                  ? Math.min(1, Math.max(0, hud.dashCooldown / Math.max(0.1, hud.dashCooldownMax)))
+                  : 0;
+                const dashDeg = Math.round(dashRatio * 360);
+                const dashJustCast = Boolean(castFlashKeys.ESP);
+
+                return (
+                  <button
+                    type="button"
+                    tabIndex={-1}
+                    data-testid="hud-skill-slot-ESP"
+                    onClick={(e) => {
+                      e.currentTarget.blur();
+                      phaserBridge.getController()?.triggerDash();
+                    }}
+                    title="Esquiva (Espaço) — Avanço rápido com invulnerabilidade breve"
+                    aria-label="Esquiva (Espaço)"
+                    className={`relative rpg-chamfer-sm p-[2px] transition-all duration-150 cursor-pointer ${
+                      dashJustCast ? 'animate-skill-cast' : ''
+                    } ${
+                      hud.activeCastSlot === -1
+                        ? 'bg-gradient-to-b from-[#bbf7d0] via-[#4ade80] to-[#16a34a] -translate-y-0.5'
+                        : dashReady
+                          ? 'bg-gradient-to-b from-[#f7de9c] via-[#c084fc] to-[#7c3aed] hover:-translate-y-0.5 active:translate-y-0'
+                          : 'bg-gradient-to-b from-[#554470] to-[#241a33]'
+                    }`}
+                    style={{
+                      boxShadow: dashReady
+                        ? '0 0 10px rgba(192, 132, 252, 0.35)'
+                        : undefined,
+                    }}
+                  >
+                    <span className="relative rpg-chamfer-sm w-12 h-12 sm:w-[58px] sm:h-[58px] flex items-center justify-center overflow-hidden bg-[#120a21]">
+                      <DashSkillArt
+                        dimmed={dashOnCd}
+                        ready={dashReady}
+                        className="w-full h-full rounded-none"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0"
+                        style={{
+                          boxShadow: dashReady
+                            ? 'inset 0 0 0 1px rgba(233, 213, 255, 0.34), inset 0 -12px 16px rgba(6, 3, 12, 0.72), inset 0 -2px 0 rgba(192, 132, 252, 0.85)'
+                            : 'inset 0 0 14px rgba(4, 3, 8, 0.85)',
+                        }}
+                      />
+                      {(dashJustCast || Boolean(readyFlashKeys.ESP)) && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 animate-skill-cast-ring"
+                          style={{
+                            background: dashJustCast
+                              ? 'radial-gradient(circle, rgba(255, 252, 240, 0.72) 0%, rgba(192, 132, 252, 0.55) 48%, transparent 78%)'
+                              : 'radial-gradient(circle, rgba(243, 232, 255, 0.62) 0%, rgba(192, 132, 252, 0.35) 55%, transparent 80%)',
+                          }}
+                        />
+                      )}
+                      {dashOnCd && (
+                        <div
+                          className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                          style={{
+                            background: `conic-gradient(from 0deg, rgba(6, 4, 12, 0.74) 0deg ${Math.max(0, dashDeg - 3)}deg, rgba(233, 213, 255, 0.62) ${Math.max(0, dashDeg - 3)}deg ${dashDeg}deg, rgba(6, 4, 12, 0.1) ${dashDeg}deg 360deg)`,
+                          }}
+                        >
+                          <span
+                            className="font-mono-num text-[13px] sm:text-sm font-bold text-[#f3e8ff] leading-none"
+                            style={{
+                              textShadow: '0 1px 4px rgba(0,0,0,0.98), 0 0 8px rgba(0,0,0,0.95)',
+                            }}
+                          >
+                            {hud.dashCooldown.toFixed(1)}
+                          </span>
+                        </div>
+                      )}
+                      <span className="pointer-events-none absolute top-0.5 left-0.5 px-1 py-[1px] bg-[#08060e]/85 border border-[#c084fc]/40 font-mono-num text-[8px] text-[#e9d5ff] font-bold leading-none">
+                        ESP
+                      </span>
+                    </span>
+                  </button>
+                );
+              })()}
             </div>
           </div>
         </div>

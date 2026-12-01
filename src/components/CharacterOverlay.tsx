@@ -3,6 +3,11 @@ import { Coins, Lock, ShieldCheck, Star, Unlock } from 'lucide-react';
 import { BALANCE_CONFIG } from '../game/data/balanceConfig';
 import { CLASSES } from '../game/data/classes';
 import { getSkillEvolutionTier, SKILL_LIST, SKILLS, SYNERGIES } from '../game/data/skills';
+import {
+  getSkillEvolutionProgressLabel,
+  getSkillVisualGrade,
+  isSkillPartOfActiveSynergy,
+} from '../game/data/skillVisuals';
 import { phaserBridge } from '../game/phaser/PhaserBridge';
 import {
   EQUIPMENT_SLOT_LABELS,
@@ -27,6 +32,7 @@ import {
   InventoryIcon,
   SkillIcon,
   SkillsIcon,
+  SynergyIcon,
 } from './Icons';
 import {
   RpgButton,
@@ -694,24 +700,45 @@ export function CharacterOverlay({
                 Barra de Habilidades Ativas (Q · E · R · F)
               </RpgSectionLabel>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {hud.activeSlots.map((slot) => (
-                  <RpgPanel
-                    key={slot.key}
-                    bezel={slot.skillId ? 'subtle' : 'iron'}
-                    chamfer="sm"
-                    innerClassName="p-3 flex items-center gap-3"
-                  >
-                    <span className="font-mono-num text-sm font-bold text-[#f7de9c] w-7 text-center bg-[#0a0810] border border-[#c99a45]/45 py-1">
-                      {slot.key}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-sm font-semibold text-[#f7e7c1] truncate">{slot.name}</div>
-                      <div className="text-xs text-[#9a9083]">
-                        {slot.skillId ? `Nível ${slot.level}` : 'Espaço livre'}
+                {hud.activeSlots.map((slot) => {
+                  const empowered = Boolean(
+                    slot.skillId && isSkillPartOfActiveSynergy(slot.skillId, hud.activeSynergies)
+                  );
+                  return (
+                    <RpgPanel
+                      key={slot.key}
+                      bezel={slot.skillId ? 'subtle' : 'iron'}
+                      chamfer="sm"
+                      innerClassName="p-3 flex items-center gap-2.5"
+                    >
+                      <span className="font-mono-num text-xs font-bold text-[#f7de9c] w-6 text-center bg-[#0a0810] border border-[#c99a45]/45 py-1 shrink-0">
+                        {slot.key}
+                      </span>
+                      {slot.skillId ? (
+                        <SkillIcon
+                          skillId={slot.skillId}
+                          level={slot.level}
+                          hasSynergy={empowered}
+                          framed
+                          ready
+                          className="w-9 h-9"
+                        />
+                      ) : (
+                        <span className="w-9 h-9 bg-[#0a0810] border border-white/10 flex items-center justify-center shrink-0">
+                          <span className="w-1.5 h-1.5 rotate-45 bg-[#463e54]" />
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-xs sm:text-sm font-semibold text-[#f7e7c1] truncate">
+                          {slot.name}
+                        </div>
+                        <div className="text-[11px] text-[#9a9083]">
+                          {slot.skillId ? `Nível ${slot.level}` : 'Espaço livre'}
+                        </div>
                       </div>
-                    </div>
-                  </RpgPanel>
-                ))}
+                    </RpgPanel>
+                  );
+                })}
               </div>
             </div>
 
@@ -724,28 +751,65 @@ export function CharacterOverlay({
                 ).map((sk) => {
                   const lv = hud.skills[sk.id] ?? 0;
                   const tier = getSkillEvolutionTier(sk.id, Math.max(1, lv));
+                  const empowered = isSkillPartOfActiveSynergy(sk.id, hud.activeSynergies);
+                  const grade = getSkillVisualGrade({
+                    skillId: sk.id,
+                    level: Math.max(1, lv),
+                    hasSynergy: empowered,
+                  });
+                  const stageLabel = lv > 0 ? getSkillEvolutionProgressLabel(sk.id, lv) : null;
                   return (
                     <RpgPanel
                       key={sk.id}
-                      bezel={lv > 0 ? 'subtle' : 'iron'}
+                      bezel={
+                        lv > 0
+                          ? grade === 'mythic' || empowered
+                            ? 'arcane'
+                            : grade === 'legendary'
+                              ? 'gold'
+                              : 'subtle'
+                          : 'iron'
+                      }
                       chamfer="sm"
-                      className={lv > 0 ? '' : 'opacity-65'}
+                      className={lv > 0 ? '' : 'opacity-70'}
                       innerClassName="p-4"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          <div
-                            className="w-9 h-9 bg-[#0b0912] border border-[#c99a45]/35 flex items-center justify-center shrink-0"
-                            style={{ color: sk.color }}
-                          >
-                            <SkillIcon skillId={sk.id} className="w-5 h-5" />
-                          </div>
-                          <div>
-                            <div className="font-display text-sm font-bold text-[#f7e7c1]">{tier.name}</div>
+                      <div className="flex items-start justify-between gap-2.5">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <SkillIcon
+                            skillId={sk.id}
+                            level={Math.max(1, lv)}
+                            hasSynergy={empowered}
+                            framed
+                            dimmed={lv === 0}
+                            ready={lv > 0}
+                            showTierPips={lv > 0}
+                            className="w-12 h-12"
+                          />
+                          <div className="min-w-0">
+                            <div className="font-display text-sm font-bold text-[#f7e7c1] truncate">
+                              {tier.name}
+                            </div>
                             <div className="text-[11px] text-[#9a9083]">
                               {sk.type === 'active' ? 'Ativa' : 'Passiva'} ·{' '}
                               {lv > 0 ? `Nível ${lv}/${sk.maxLevel}` : 'Bloqueada'}
                             </div>
+                            {stageLabel && (
+                              <div
+                                className="text-[10px] font-mono-num font-semibold mt-0.5"
+                                style={{
+                                  color:
+                                    grade === 'mythic'
+                                      ? '#f5d0fe'
+                                      : grade === 'legendary'
+                                        ? '#fde047'
+                                        : sk.color,
+                                }}
+                              >
+                                {stageLabel}
+                                {empowered ? ' · Sinergia' : ''}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -788,28 +852,60 @@ export function CharacterOverlay({
                       key={syn.id}
                       bezel={active ? 'arcane' : 'iron'}
                       chamfer="sm"
-                      innerClassName="p-4"
+                      innerClassName="p-4 flex items-start gap-3"
                     >
-                      <div className="flex items-center justify-between">
-                        <span
-                          className="font-display font-bold text-sm"
-                          style={{ color: active ? syn.color : '#9a9083' }}
-                        >
-                          {active ? syn.name : 'Combinação Desconhecida'}
-                        </span>
-                        <span
-                          className={`text-[11px] font-mono-num font-bold ${
-                            active ? 'text-[#d8b4fe]' : 'text-[#8c8294]'
-                          }`}
-                        >
-                          {active ? 'ATIVA' : 'Inativa'}
-                        </span>
+                      <SynergyIcon
+                        synergyId={syn.id}
+                        active={active}
+                        framed
+                        className="w-12 h-12"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className="font-display font-bold text-sm truncate"
+                            style={{ color: active ? syn.color : '#9a9083' }}
+                          >
+                            {active ? syn.name : 'Combinação Desconhecida'}
+                          </span>
+                          <span
+                            className={`text-[11px] font-mono-num font-bold shrink-0 ${
+                              active ? 'text-[#d8b4fe]' : 'text-[#8c8294]'
+                            }`}
+                          >
+                            {active ? 'ATIVA' : 'Inativa'}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#cfc3b0] mt-1">
+                          {active
+                            ? syn.bonusText
+                            : `Combine ${syn.requiresSkills.map((s) => SKILLS[s].name).join(' + ')} para despertar.`}
+                        </p>
+                        <div className="mt-2 flex items-center gap-1.5">
+                          {syn.requiresSkills.map((reqId, rIdx) => {
+                            const owned = (hud.skills[reqId] ?? 0) >= 1;
+                            return (
+                              <span key={reqId} className="inline-flex items-center gap-1">
+                                {rIdx > 0 && <span className="text-[10px] text-[#8c8294] mr-0.5">+</span>}
+                                <SkillIcon
+                                  skillId={reqId}
+                                  framed
+                                  dimmed={!owned}
+                                  level={Math.max(1, hud.skills[reqId] ?? 1)}
+                                  className="w-6 h-6"
+                                />
+                                <span
+                                  className={`text-[10px] ${
+                                    owned ? 'text-[#f2e8d4] font-semibold' : 'text-[#8c8294]'
+                                  }`}
+                                >
+                                  {SKILLS[reqId].name}
+                                </span>
+                              </span>
+                            );
+                          })}
+                        </div>
                       </div>
-                      <p className="text-xs text-[#cfc3b0] mt-1.5">
-                        {active
-                          ? syn.bonusText
-                          : `Combine ${syn.requiresSkills.map((s) => SKILLS[s].name).join(' + ')} para despertar.`}
-                      </p>
                     </RpgPanel>
                   );
                 })}

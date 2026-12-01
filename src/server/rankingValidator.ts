@@ -158,15 +158,20 @@ export function signValidationReceipt(uid: string, metrics: SanitizedRankingMetr
     .slice(0, 48);
 }
 
+export interface TaintedRunLookup {
+  isTainted: (runId: string, now?: number) => boolean;
+}
+
 /**
  * Pure server-side anti-cheat & statistical consistency validator for ranking submissions.
- * Rejects debug/test runs, duplicate runIds, impossible stats, tampered DPS/multipliers,
- * impossible kill rates, and inconsistent boss/gold/floor progression.
+ * Rejects debug/test runs, server-tainted admin test runs, duplicate runIds, impossible stats,
+ * tampered DPS/multipliers, impossible kill rates, and inconsistent boss/gold/floor progression.
  */
 export function validateRankingSubmission(
   raw: unknown,
   deduper?: RunSubmissionDeduplicator,
-  now = Date.now()
+  now = Date.now(),
+  taintedRuns?: TaintedRunLookup
 ): RankingValidationVerdict {
   const rejectedReasons: string[] = [];
 
@@ -204,6 +209,16 @@ export function validateRankingSubmission(
       ok: false,
       legitimate: false,
       rejectedReasons: ['Partidas de teste ou debug não são enviadas ao ranking global.'],
+    };
+  }
+
+  if (runId && taintedRuns?.isTainted(runId, now)) {
+    return {
+      ok: false,
+      legitimate: false,
+      rejectedReasons: [
+        'Esta partida utilizou ferramentas administrativas (Partida de Teste) e não é elegível ao ranking global.',
+      ],
     };
   }
 

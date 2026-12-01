@@ -1,6 +1,8 @@
 import type {
   ActiveEventPayload,
   ClassId,
+  EliteModifierId,
+  EnemyArchetypeId,
   EquipmentItem,
   EquipmentSlot,
   Rarity,
@@ -13,6 +15,13 @@ import type {
   SynergyId,
   UpgradeOption,
 } from '../types';
+import type {
+  AdminCustomEquipmentSpec,
+  AdminDebugOverlays,
+  AdminDiagnosticsSnapshot,
+  AdminGameplayFlags,
+  AdminStatOverrides,
+} from '../systems/adminConfig';
 
 export interface LevelUpOfferPayload {
   offerId: number;
@@ -58,7 +67,11 @@ export interface BridgeCallbacks {
 }
 
 export interface DungeonController {
-  startNewRun: (classId: ClassId, save: SaveData, options?: { isTestMode?: boolean }) => void;
+  startNewRun: (
+    classId: ClassId,
+    save: SaveData,
+    options?: { isTestMode?: boolean; runId?: string }
+  ) => void;
   setPaused: (paused: boolean) => void;
   selectUpgrade: (option: UpgradeOption) => { hasMorePending: boolean };
   openNextPendingLevelUp: () => void;
@@ -95,6 +108,47 @@ export interface DungeonController {
     maxAllowedParticles: number;
     quality: SettingsData['graphicsQuality'];
   } | null;
+
+  // Owner-only Admin & Developer Tools API (always irreversibly flags the run as isTestMode = true)
+  adminMarkTestMode?: () => void;
+  adminSetLevel?: (targetLevel: number) => void;
+  adminAdjustLevel?: (delta: number) => void;
+  adminGrantXp?: (amount: number) => void;
+  adminHealFull?: () => void;
+  adminSetFlags?: (partial: Partial<AdminGameplayFlags>) => void;
+  adminGetFlags?: () => AdminGameplayFlags;
+  adminSetStatOverrides?: (partial: Partial<AdminStatOverrides>) => void;
+  adminResetStatOverrides?: () => void;
+  adminSetSkillLevel?: (skillId: SkillId, level: number) => void;
+  adminRemoveSkill?: (skillId: SkillId) => void;
+  adminEvolveSkill?: (skillId: SkillId, targetTierLevel: 4 | 7 | 10) => void;
+  adminUnlockSynergy?: (synergyId: SynergyId) => void;
+  adminOpenForcedLevelUp?: (forcedRarity?: Rarity) => void;
+  adminApplyUpgradeOption?: (option: UpgradeOption) => void;
+  adminGrantMultipleUpgrades?: (count: number, forcedRarity?: Rarity) => void;
+  adminClearSkillsAndUpgrades?: () => void;
+  adminTeleportFloor?: (floor: number) => void;
+  adminSelectBiome?: (biomeIndex: number | null) => void;
+  adminResetFloor?: () => void;
+  adminOpenPortal?: () => void;
+  adminKillAllEnemies?: () => number;
+  adminSpawnEnemies?: (
+    archetypeId: EnemyArchetypeId,
+    count: number,
+    eliteMod: EliteModifierId | null
+  ) => void;
+  adminSpawnBoss?: (bossId: string, asMiniBoss?: boolean) => void;
+  adminAddGold?: (delta: number) => void;
+  adminSpawnCustomEquipment?: (
+    spec: AdminCustomEquipmentSpec,
+    destination: 'inventory' | 'ground' | 'equip'
+  ) => EquipmentItem | null;
+  adminFillTestInventory?: (rarity?: Rarity) => number;
+  adminClearInventory?: () => void;
+  adminUpgradeEquipment?: (itemId: string, targetUpgradeLevel?: number) => boolean;
+  adminUpgradeAllEquipped?: (targetUpgradeLevel?: number) => number;
+  adminSetDebugOverlays?: (partial: Partial<AdminDebugOverlays>) => void;
+  adminGetDiagnostics?: () => AdminDiagnosticsSnapshot | null;
 }
 
 class PhaserBridge {

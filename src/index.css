@@ -811,6 +811,119 @@ body[data-reticle='true'] [data-testid='phaser-canvas-container'] canvas {
   will-change: transform, opacity;
 }
 
+/* ==========================================================================
+   ILLUSTRATED SKILL ICON COMBAT FEEDBACK & EVOLUTION ANIMATIONS
+   ========================================================================== */
+
+@keyframes skillCastPop {
+  0% {
+    transform: scale(1);
+  }
+  28% {
+    transform: scale(1.09);
+  }
+  65% {
+    transform: scale(0.97);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes skillCastFlashOverlay {
+  0% {
+    opacity: 0.92;
+    transform: scale(0.72);
+  }
+  55% {
+    opacity: 0.45;
+    transform: scale(1.18);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.36);
+  }
+}
+
+@keyframes skillUpgradeBurst {
+  0% {
+    opacity: 0.98;
+    transform: scale(0.55) rotate(-12deg);
+  }
+  45% {
+    opacity: 0.78;
+    transform: scale(1.18) rotate(8deg);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.55) rotate(22deg);
+  }
+}
+
+@keyframes skillEvoGlintSweep {
+  0%,
+  74%,
+  100% {
+    opacity: 0;
+    transform: translateX(-140%) skewX(-20deg);
+  }
+  84% {
+    opacity: 0.82;
+  }
+  95% {
+    opacity: 0;
+    transform: translateX(320%) skewX(-20deg);
+  }
+}
+
+@keyframes skillMythicAuraBreath {
+  0%,
+  100% {
+    filter: brightness(1) saturate(1.02);
+  }
+  50% {
+    filter: brightness(1.12) saturate(1.14);
+  }
+}
+
+@keyframes skillReadyBreath {
+  0%,
+  100% {
+    filter: brightness(1);
+  }
+  50% {
+    filter: brightness(1.07);
+  }
+}
+
+.animate-skill-cast {
+  animation: skillCastPop 340ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform;
+}
+
+.animate-skill-cast-ring {
+  animation: skillCastFlashOverlay 400ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.animate-skill-upgrade-burst {
+  animation: skillUpgradeBurst 820ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.skill-evo-glint {
+  animation: skillEvoGlintSweep 4.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.skill-mythic-aura {
+  animation: skillMythicAuraBreath 3.4s ease-in-out infinite;
+}
+
+.skill-ready-cue {
+  animation: skillReadyBreath 3.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-rarity-burst,
   .animate-modal-enter,
@@ -832,12 +945,19 @@ body[data-reticle='true'] [data-testid='phaser-canvas-container'] canvas {
   .podium-orbit-ccw,
   .podium-particle-rise,
   .podium-particle-orbit,
-  .podium-glint-sweep {
+  .podium-glint-sweep,
+  .animate-skill-cast,
+  .animate-skill-cast-ring,
+  .animate-skill-upgrade-burst,
+  .skill-evo-glint,
+  .skill-mythic-aura,
+  .skill-ready-cue {
     animation: none;
   }
   .podium-particle-rise,
   .podium-particle-orbit,
-  .podium-glint-sweep {
+  .podium-glint-sweep,
+  .skill-evo-glint {
     opacity: 0;
   }
   .rpg-btn-shell {

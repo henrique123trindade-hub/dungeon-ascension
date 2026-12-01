@@ -2913,70 +2913,209 @@ function generateProjectilesAndEffects(scene: Phaser.Scene) {
     ctx.fillRect(10, 6, 11, 2);
   });
 
-  // Arcane bolt
-  makeCanvas(scene, 'proj_arcane', 24, 24, (ctx) => {
-    const g = ctx.createRadialGradient(12, 12, 2, 12, 12, 12);
-    g.addColorStop(0, '#fff7ed');
-    g.addColorStop(0.45, '#fb923c');
-    g.addColorStop(1, 'rgba(249,115,22,0)');
-    ctx.fillStyle = g;
+  // Arcane bolt — sculpted crystalline runic dart pointing +X
+  makeCanvas(scene, 'proj_arcane', 36, 22, (ctx) => {
+    const aura = ctx.createRadialGradient(22, 11, 2, 20, 11, 16);
+    aura.addColorStop(0, 'rgba(255, 247, 237, 0.92)');
+    aura.addColorStop(0.45, 'rgba(251, 146, 60, 0.55)');
+    aura.addColorStop(1, 'rgba(234, 88, 12, 0)');
+    ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.arc(12, 12, 12, 0, Math.PI * 2);
+    ctx.ellipse(20, 11, 16, 10, 0, 0, Math.PI * 2);
     ctx.fill();
-  });
 
-  // Soul orb
-  makeCanvas(scene, 'proj_soul', 24, 24, (ctx) => {
-    const g = ctx.createRadialGradient(12, 12, 2, 12, 12, 12);
-    g.addColorStop(0, '#e0f2fe');
-    g.addColorStop(0.5, '#38bdf8');
-    g.addColorStop(1, 'rgba(56,189,248,0)');
-    ctx.fillStyle = g;
+    // Trailing energy tail
+    const tailG = ctx.createLinearGradient(2, 11, 28, 11);
+    tailG.addColorStop(0, 'rgba(249, 115, 22, 0)');
+    tailG.addColorStop(0.65, 'rgba(251, 146, 60, 0.85)');
+    tailG.addColorStop(1, '#fff7ed');
+    ctx.fillStyle = tailG;
     ctx.beginPath();
-    ctx.arc(12, 12, 12, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  // Fireball
-  makeCanvas(scene, 'proj_fireball', 36, 36, (ctx) => {
-    const g = ctx.createRadialGradient(18, 18, 3, 18, 18, 18);
-    g.addColorStop(0, '#fef08a');
-    g.addColorStop(0.45, '#f97316');
-    g.addColorStop(0.8, '#b91c1c');
-    g.addColorStop(1, 'rgba(185,28,28,0)');
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(18, 18, 18, 0, Math.PI * 2);
-    ctx.fill();
-  });
-
-  // Shadow slash crescent
-  makeCanvas(scene, 'proj_shadow_wave', 42, 56, (ctx) => {
-    ctx.strokeStyle = '#a855f7';
-    ctx.lineWidth = 8;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(10, 28, 24, -Math.PI * 0.44, Math.PI * 0.44);
-    ctx.stroke();
-    ctx.strokeStyle = '#faf5ff';
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.arc(13, 28, 22, -Math.PI * 0.38, Math.PI * 0.38);
-    ctx.stroke();
-  });
-
-  // Orbital blade
-  makeCanvas(scene, 'proj_orbital', 30, 14, (ctx) => {
-    ctx.fillStyle = '#f8fafc';
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(29, 7);
-    ctx.lineTo(11, 2);
-    ctx.lineTo(1, 7);
-    ctx.lineTo(11, 12);
+    ctx.moveTo(2, 11);
+    ctx.lineTo(22, 5);
+    ctx.lineTo(34, 11);
+    ctx.lineTo(22, 17);
     ctx.closePath();
     ctx.fill();
+
+    // Faceted white-hot diamond core
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(33, 11);
+    ctx.lineTo(23, 7.2);
+    ctx.lineTo(14, 11);
+    ctx.lineTo(23, 14.8);
+    ctx.closePath();
+    ctx.fill();
+  });
+
+  // Soul orb — ethereal spectral wisp core with trailing wisps
+  makeCanvas(scene, 'proj_soul', 32, 24, (ctx) => {
+    const g = ctx.createRadialGradient(20, 12, 2, 18, 12, 14);
+    g.addColorStop(0, '#f0f9ff');
+    g.addColorStop(0.45, 'rgba(56, 189, 248, 0.85)');
+    g.addColorStop(1, 'rgba(14, 165, 233, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(18, 12, 14, 11, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.72)';
+    ctx.beginPath();
+    ctx.moveTo(3, 12);
+    ctx.quadraticCurveTo(14, 5, 25, 12);
+    ctx.quadraticCurveTo(14, 19, 3, 12);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(21, 12, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Fireball — sculpted blazing comet sphere pointing +X with flame tongues & white-hot core
+  makeCanvas(scene, 'proj_fireball', 56, 36, (ctx) => {
+    // Warm outer heat corona
+    const halo = ctx.createRadialGradient(35, 18, 4, 30, 18, 26);
+    halo.addColorStop(0, 'rgba(254, 240, 138, 0.92)');
+    halo.addColorStop(0.38, 'rgba(249, 115, 22, 0.68)');
+    halo.addColorStop(0.72, 'rgba(185, 28, 28, 0.28)');
+    halo.addColorStop(1, 'rgba(127, 29, 29, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.ellipse(30, 18, 26, 17, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sculpted deep-crimson outer flame wake
+    const outerFlame = ctx.createLinearGradient(2, 18, 48, 18);
+    outerFlame.addColorStop(0, 'rgba(153, 27, 27, 0)');
+    outerFlame.addColorStop(0.45, 'rgba(220, 38, 38, 0.88)');
+    outerFlame.addColorStop(0.82, '#f97316');
+    outerFlame.addColorStop(1, '#fef08a');
+    ctx.fillStyle = outerFlame;
+    ctx.beginPath();
+    ctx.moveTo(51, 18);
+    ctx.bezierCurveTo(49, 7, 34, 4, 17, 9);
+    ctx.lineTo(24, 12);
+    ctx.lineTo(4, 14);
+    ctx.lineTo(19, 18);
+    ctx.lineTo(3, 22);
+    ctx.lineTo(24, 24);
+    ctx.lineTo(17, 27);
+    ctx.bezierCurveTo(34, 32, 49, 29, 51, 18);
+    ctx.closePath();
+    ctx.fill();
+
+    // Mid-orange incandescent flame body
+    const midFlame = ctx.createRadialGradient(39, 18, 2, 36, 18, 15);
+    midFlame.addColorStop(0, '#fffbeb');
+    midFlame.addColorStop(0.45, '#fde047');
+    midFlame.addColorStop(0.85, '#f97316');
+    midFlame.addColorStop(1, 'rgba(234, 88, 12, 0)');
+    ctx.fillStyle = midFlame;
+    ctx.beginPath();
+    ctx.ellipse(36, 18, 16, 10.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Blazing white-gold leading core
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.ellipse(41, 18, 7.2, 5.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Shadow slash crescent — razor-sharp layered void energy wave pointing +X
+  makeCanvas(scene, 'proj_shadow_wave', 56, 76, (ctx) => {
+    const cx = 14;
+    const cy = 38;
+
+    // Dark abyssal outer haze
+    const haze = ctx.createRadialGradient(cx + 18, cy, 8, cx + 18, cy, 38);
+    haze.addColorStop(0, 'rgba(147, 51, 234, 0.52)');
+    haze.addColorStop(0.65, 'rgba(88, 28, 135, 0.25)');
+    haze.addColorStop(1, 'rgba(24, 6, 42, 0)');
+    ctx.fillStyle = haze;
+    ctx.beginPath();
+    ctx.arc(cx + 14, cy, 37, -Math.PI * 0.52, Math.PI * 0.52);
+    ctx.fill();
+
+    // Primary sculpted tapered violet crescent
+    const crescentG = ctx.createLinearGradient(cx + 8, cy - 34, cx + 38, cy);
+    crescentG.addColorStop(0, 'rgba(126, 34, 206, 0.25)');
+    crescentG.addColorStop(0.45, '#a855f7');
+    crescentG.addColorStop(0.82, '#e879f9');
+    crescentG.addColorStop(1, '#faf5ff');
+    ctx.fillStyle = crescentG;
+    ctx.beginPath();
+    ctx.arc(cx + 2, cy, 34, -Math.PI * 0.46, Math.PI * 0.46, false);
+    ctx.arc(cx - 10, cy, 29, Math.PI * 0.43, -Math.PI * 0.43, true);
+    ctx.closePath();
+    ctx.fill();
+
+    // Razor white-lavender cutting edge
+    ctx.strokeStyle = '#fdf4ff';
+    ctx.lineWidth = 2.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx + 3, cy, 33.5, -Math.PI * 0.39, Math.PI * 0.39);
+    ctx.stroke();
+
+    // Trailing dark-violet void wisps inside the arc
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.65)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(cx - 5, cy, 24, -Math.PI * 0.3, Math.PI * 0.22);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(107, 33, 168, 0.72)';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.arc(cx - 10, cy, 20, -Math.PI * 0.18, Math.PI * 0.32);
+    ctx.stroke();
+  });
+
+  // Orbital blade — forged spectral runeblade with glowing edge & fuller
+  makeCanvas(scene, 'proj_orbital', 42, 18, (ctx) => {
+    // Subtle spectral cyan glow
+    const glow = ctx.createRadialGradient(23, 9, 2, 21, 9, 19);
+    glow.addColorStop(0, 'rgba(125, 211, 252, 0.55)');
+    glow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.ellipse(21, 9, 19, 8.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Forged blade silhouette
+    const bladeG = ctx.createLinearGradient(6, 3, 40, 15);
+    bladeG.addColorStop(0, '#94a3b8');
+    bladeG.addColorStop(0.55, '#f8fafc');
+    bladeG.addColorStop(1, '#e0f2fe');
+    ctx.fillStyle = bladeG;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(40, 9);
+    ctx.lineTo(29, 3.2);
+    ctx.lineTo(12, 4.8);
+    ctx.lineTo(7, 9);
+    ctx.lineTo(12, 13.2);
+    ctx.lineTo(29, 14.8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Crossguard & dark pommel
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(8.5, 3.5, 2.8, 11);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(2, 7.5, 7, 3);
+
+    // Glowing runic spine along blade fuller
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(13, 9);
+    ctx.lineTo(34, 9);
     ctx.stroke();
   });
 
@@ -3433,6 +3572,264 @@ function generateProjectilesAndEffects(scene: Phaser.Scene) {
     ctx.beginPath();
     ctx.arc(cx - 8, cy, 38, -Math.PI * 0.14, Math.PI * 0.28);
     ctx.stroke();
+  });
+
+  // Falling volcanic meteor boulder (for Meteor Shower descent — sculpted comet pointing +X)
+  makeCanvas(scene, 'proj_meteor', 64, 48, (ctx) => {
+    const cx = 40;
+    const cy = 24;
+
+    // Blazing atmospheric entry wake trailing behind (-X)
+    const wake = ctx.createLinearGradient(2, cy, cx + 18, cy);
+    wake.addColorStop(0, 'rgba(185, 28, 28, 0)');
+    wake.addColorStop(0.35, 'rgba(220, 38, 38, 0.72)');
+    wake.addColorStop(0.75, 'rgba(249, 115, 22, 0.92)');
+    wake.addColorStop(1, 'rgba(254, 240, 138, 0.96)');
+    ctx.fillStyle = wake;
+    ctx.beginPath();
+    ctx.moveTo(cx + 16, cy);
+    ctx.bezierCurveTo(cx + 14, cy - 16, cx - 10, cy - 18, 6, cy - 10);
+    ctx.lineTo(18, cy - 5);
+    ctx.lineTo(2, cy);
+    ctx.lineTo(18, cy + 5);
+    ctx.lineTo(7, cy + 11);
+    ctx.bezierCurveTo(cx - 10, cy + 18, cx + 14, cy + 16, cx + 16, cy);
+    ctx.closePath();
+    ctx.fill();
+
+    // Inner bright flame corona around basalt core
+    const corona = ctx.createRadialGradient(cx + 2, cy, 4, cx, cy, 20);
+    corona.addColorStop(0, 'rgba(255, 251, 235, 0.95)');
+    corona.addColorStop(0.55, 'rgba(251, 146, 60, 0.65)');
+    corona.addColorStop(1, 'rgba(234, 88, 12, 0)');
+    ctx.fillStyle = corona;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 20, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Irregular jagged obsidian-basalt meteor core
+    ctx.fillStyle = '#1f100e';
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(cx + 13, cy - 1);
+    ctx.lineTo(cx + 8, cy - 10);
+    ctx.lineTo(cx - 2, cy - 12);
+    ctx.lineTo(cx - 11, cy - 6);
+    ctx.lineTo(cx - 12, cy + 5);
+    ctx.lineTo(cx - 3, cy + 12);
+    ctx.lineTo(cx + 9, cy + 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Organic asymmetric glowing molten fractures + incandescent nose
+    ctx.fillStyle = '#f97316';
+    ctx.beginPath();
+    ctx.moveTo(cx + 11, cy - 3);
+    ctx.lineTo(cx + 4, cy - 5);
+    ctx.lineTo(cx + 2, cy + 1);
+    ctx.lineTo(cx + 9, cy + 4);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx + 10, cy - 2);
+    ctx.lineTo(cx + 3, cy - 4);
+    ctx.lineTo(cx - 6, cy - 2);
+    ctx.moveTo(cx + 5, cy + 2);
+    ctx.lineTo(cx - 4, cy + 7);
+    ctx.stroke();
+
+    // Superheated leading entry flare
+    const nose = ctx.createRadialGradient(cx + 10, cy, 1, cx + 10, cy, 7.5);
+    nose.addColorStop(0, '#ffffff');
+    nose.addColorStop(0.55, 'rgba(254, 240, 138, 0.9)');
+    nose.addColorStop(1, 'rgba(249, 115, 22, 0)');
+    ctx.fillStyle = nose;
+    ctx.beginPath();
+    ctx.arc(cx + 10, cy, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Luminous flame ember droplet (directional along +X)
+  makeCanvas(scene, 'fx_ember', 18, 12, (ctx) => {
+    const g = ctx.createRadialGradient(11, 6, 1, 9, 6, 8);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(0.45, 'rgba(255, 255, 255, 0.9)');
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(17, 6);
+    ctx.quadraticCurveTo(10, 0.8, 1, 6);
+    ctx.quadraticCurveTo(10, 11.2, 17, 6);
+    ctx.closePath();
+    ctx.fill();
+  });
+
+  // Soft painterly smoke / frost-mist cloud puff (tintable)
+  makeCanvas(scene, 'fx_smoke', 32, 32, (ctx) => {
+    const puffs = [
+      { x: 16, y: 16, r: 12, a: 0.42 },
+      { x: 11, y: 14, r: 8.5, a: 0.32 },
+      { x: 21, y: 15, r: 8.5, a: 0.3 },
+      { x: 16, y: 20, r: 8, a: 0.28 },
+    ];
+    for (const p of puffs) {
+      const g = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, p.r);
+      g.addColorStop(0, `rgba(255,255,255,${p.a})`);
+      g.addColorStop(0.6, `rgba(255,255,255,${p.a * 0.45})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  // Faceted sharp ice crystal splinter (directional along +X, tintable)
+  makeCanvas(scene, 'fx_ice_shard', 24, 12, (ctx) => {
+    const g = ctx.createLinearGradient(0, 6, 24, 6);
+    g.addColorStop(0, 'rgba(255,255,255,0.2)');
+    g.addColorStop(0.55, 'rgba(255,255,255,0.92)');
+    g.addColorStop(1, '#ffffff');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(23, 6);
+    ctx.lineTo(13, 1.4);
+    ctx.lineTo(1, 6);
+    ctx.lineTo(13, 10.6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Inner bright crystal facet highlight
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(4, 6);
+    ctx.lineTo(22, 6);
+    ctx.stroke();
+  });
+
+  // Crisp tapered diagonal slash impact scar (tintable)
+  makeCanvas(scene, 'fx_slash_impact', 48, 48, (ctx) => {
+    ctx.save();
+    ctx.translate(24, 24);
+    ctx.rotate(-Math.PI * 0.25);
+
+    // Outer luminous edge
+    const glow = ctx.createLinearGradient(-22, 0, 22, 0);
+    glow.addColorStop(0, 'rgba(255,255,255,0)');
+    glow.addColorStop(0.5, 'rgba(255,255,255,0.95)');
+    glow.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.moveTo(-22, 0);
+    ctx.quadraticCurveTo(0, -6.5, 22, 0);
+    ctx.quadraticCurveTo(0, 6.5, -22, 0);
+    ctx.closePath();
+    ctx.fill();
+
+    // Cross glint spark at center
+    ctx.beginPath();
+    ctx.moveTo(0, -10);
+    ctx.quadraticCurveTo(2.4, 0, 0, 10);
+    ctx.quadraticCurveTo(-2.4, 0, 0, -10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // Ornate dark-fantasy concentric runic ritual ring (128x128, tintable)
+  makeCanvas(scene, 'fx_rune_ring', 128, 128, (ctx) => {
+    const cx = 64;
+    const cy = 64;
+    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 56, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 46, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Inner inscribed octagram lines
+    ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+    ctx.lineWidth = 1.2;
+    for (let sq = 0; sq < 2; sq++) {
+      ctx.beginPath();
+      for (let i = 0; i <= 4; i++) {
+        const a = (Math.PI * 0.5 * i) + (sq * Math.PI * 0.25);
+        const x = cx + Math.cos(a) * 46;
+        const y = cy + Math.sin(a) * 46;
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    // 8 cardinal diamond rune glyphs between outer & inner rings
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 8; i++) {
+      const a = (Math.PI * 2 * i) / 8;
+      const rx = cx + Math.cos(a) * 51;
+      const ry = cy + Math.sin(a) * 51;
+      ctx.save();
+      ctx.translate(rx, ry);
+      ctx.rotate(a);
+      ctx.beginPath();
+      ctx.moveTo(4.5, 0);
+      ctx.lineTo(0, 2.8);
+      ctx.lineTo(-4.5, 0);
+      ctx.lineTo(0, -2.8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+  });
+
+  // Feathered heavenly light shaft for Celestial Bolt (soft top fade, radiant rounded base, zero harsh box edges)
+  makeCanvas(scene, 'fx_celestial_beam', 96, 384, (ctx) => {
+    const cx = 48;
+    // Outer soft golden radiance tapering cleanly to 0 at top & sides
+    const horizOuter = ctx.createLinearGradient(0, 0, 96, 0);
+    horizOuter.addColorStop(0, 'rgba(250, 204, 21, 0)');
+    horizOuter.addColorStop(0.24, 'rgba(250, 204, 21, 0.28)');
+    horizOuter.addColorStop(0.42, 'rgba(254, 240, 138, 0.72)');
+    horizOuter.addColorStop(0.5, 'rgba(255, 255, 255, 0.98)');
+    horizOuter.addColorStop(0.58, 'rgba(254, 240, 138, 0.72)');
+    horizOuter.addColorStop(0.76, 'rgba(250, 204, 21, 0.28)');
+    horizOuter.addColorStop(1, 'rgba(250, 204, 21, 0)');
+    ctx.fillStyle = horizOuter;
+    ctx.fillRect(0, 0, 96, 360);
+
+    // Mask top and bottom edges smoothly so there is never a hard rectangular cut
+    ctx.globalCompositeOperation = 'destination-in';
+    const vertMask = ctx.createLinearGradient(0, 0, 0, 384);
+    vertMask.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    vertMask.addColorStop(0.22, 'rgba(255, 255, 255, 0.85)');
+    vertMask.addColorStop(0.86, 'rgba(255, 255, 255, 1)');
+    vertMask.addColorStop(0.96, 'rgba(255, 255, 255, 0.4)');
+    vertMask.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = vertMask;
+    ctx.fillRect(0, 0, 96, 384);
+
+    // Radiant golden-white impact bloom at the foot of the column
+    ctx.globalCompositeOperation = 'source-over';
+    const baseGlow = ctx.createRadialGradient(cx, 354, 4, cx, 354, 34);
+    baseGlow.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
+    baseGlow.addColorStop(0.45, 'rgba(254, 240, 138, 0.65)');
+    baseGlow.addColorStop(1, 'rgba(250, 204, 21, 0)');
+    ctx.fillStyle = baseGlow;
+    ctx.beginPath();
+    ctx.arc(cx, 354, 34, 0, Math.PI * 2);
+    ctx.fill();
   });
 }
 

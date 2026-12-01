@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
+import { AdminPanel } from './components/AdminPanel';
 import { AscensionArchiveModal } from './components/AscensionArchiveModal';
 import { AuthModal, type AuthModalStep } from './components/AuthModal';
 import { ChapterTransitionOverlay } from './components/ChapterTransitionOverlay';
@@ -19,7 +20,15 @@ import { GameOverModal, PauseModal, SettingsModal } from './components/SystemMod
 import { TitleScreen } from './components/TitleScreen';
 import { ACHIEVEMENTS } from './game/data/achievements';
 import { preloadCinematicArtworks } from './game/data/cinematicAssets';
-import { getChapterForFloor, type CinematicDef, type TowerWhisperDef } from './game/data/lore';
+import { BOSSES } from './game/data/bosses';
+import {
+  CHAPTERS,
+  getBossDialogue,
+  getChapterForFloor,
+  MEMORY_FRAGMENTS,
+  type CinematicDef,
+  type TowerWhisperDef,
+} from './game/data/lore';
 import { createDefaultCompetitiveStats, evaluateMilestoneCompetitiveTitles } from './game/data/rankings';
 import { phaserBridge, type LevelUpOfferPayload } from './game/phaser/PhaserBridge';
 import { PhaserCanvas } from './game/phaser/PhaserCanvas';
@@ -57,6 +66,24 @@ import {
   syncAchievements,
 } from './game/systems/saveManager';
 import {
+  createDefaultAdminDebugOverlays,
+  createDefaultAdminFlags,
+  createDefaultAdminStatOverrides,
+  generateRunId,
+  type AdminAuditClientEntry,
+  type AdminDebugOverlays,
+  type AdminGameplayFlags,
+  type AdminStatOverrides,
+} from './game/systems/adminConfig';
+import {
+  clearAdminSession,
+  fetchAdminAuditLog,
+  recordAdminAuditAction,
+  taintRunOnServer,
+  verifyOwnerAdminSession,
+} from './game/systems/adminService';
+import {
+  createDefaultNarrativeProgress,
   evaluateTowerWhisper,
   pickMemoryFragmentForEvent,
   shouldShowChapterTransition,
@@ -132,6 +159,21 @@ export default function App() {
   const [activeLootHint, setActiveLootHint] = useState<LootHintNotification | null>(null);
   const [lootToasts, setLootToasts] = useState<LootToastNotification[]>([]);
 
+  // Owner-only Administration & Developer Tools state (never persisted; server-verified only)
+  const [isAdminVerified, setIsAdminVerified] = useState(false);
+  const [adminPanelOpen, setAdminPanelOpen] = useState(false);
+  const [isSandboxSaveActive, setIsSandboxSaveActive] = useState(false);
+  const [isCurrentRunTestMode, setIsCurrentRunTestMode] = useState(false);
+  const [adminFlags, setAdminFlags] = useState<AdminGameplayFlags>(() => createDefaultAdminFlags());
+  const [adminOverrides, setAdminOverrides] = useState<AdminStatOverrides>(() =>
+    createDefaultAdminStatOverrides()
+  );
+  const [adminOverlays, setAdminOverlays] = useState<AdminDebugOverlays>(() =>
+    createDefaultAdminDebugOverlays()
+  );
+  const [adminAuditEntries, setAdminAuditEntries] = useState<AdminAuditClientEntry[]>([]);
+  const [adminTaintedRunCount, setAdminTaintedRunCount] = useState(0);
+
   const saveRef = useRef(save);
   saveRef.current = save;
   const gameStateRef = useRef(gameState);
@@ -146,6 +188,14 @@ export default function App() {
   profileRef.current = profile;
   const firebaseUserRef = useRef(firebaseUser);
   firebaseUserRef.current = firebaseUser;
+  const isAdminVerifiedRef = useRef(isAdminVerified);
+  isAdminVerifiedRef.current = isAdminVerified;
+  const adminFlagsRef = useRef(adminFlags);
+  adminFlagsRef.current = adminFlags;
+  const isSandboxSaveActiveRef = useRef(false);
+  const isCurrentRunTestModeRef = useRef(false);
+  const legitSaveBackupRef = useRef<SaveData | null>(null);
+  const currentRunIdRef = useRef<string | null>(null);
 
   const pendingCloudSyncTimerRef = useRef<number | null>(null);
   const pendingCloudSyncDirtyRef = useRef(false);
@@ -206,6 +256,7 @@ export default function App() {
       window.clearTimeout(pendingCloudSyncTimerRef.current);
       pendingCloudSyncTimerRef.current = null;
     }
+    if (isSandboxSaveActiveRef.current || isCurrentRunTestModeRef.current) return;
     const user = firebaseUserRef.current;
     const prof = profileRef.current;
     if (!user || !user.emailVerified || !prof) return;
@@ -233,6 +284,7 @@ export default function App() {
 
   const scheduleCloudSave = useCallback(
     (delayMs: number, immediate = false) => {
+      if (isSandboxSaveActiveRef.current || isCurrentRunTestModeRef.current) return;
       const user = firebaseUserRef.current;
       const prof = profileRef.current;
       if (!user || !user.emailVerified || !prof) return;
@@ -298,6 +350,11 @@ export default function App() {
       saveRef.current = next;
       setSave(next);
 
+      if (isSandboxSaveActiveRef.current || isCurrentRunTestModeRef.current) {
+        // Admin sandbox / test run: keep changes strictly in-memory so legitimate progress is never contaminated
+        return;
+      }
+
       const user = firebaseUserRef.current;
       const prof = profileRef.current;
       if (user && prof) {
@@ -315,11 +372,43 @@ export default function App() {
     [flushCloudSaveNow, scheduleCloudSave]
   );
 
+  const enterSandboxSave = useCallback(() => {
+    if (isSandboxSaveActiveRef.current) return;
+    legitSaveBackupRef.current = structuredClone(saveRef.current);
+    if (pendingCloudSyncTimerRef.current !== null) {
+      window.clearTimeout(pendingCloudSyncTimerRef.current);
+      pendingCloudSyncTimerRef.current = null;
+    }
+    pendingCloudSyncDirtyRef.current = false;
+    isSandboxSaveActiveRef.current = true;
+    setIsSandboxSaveActive(true);
+  }, []);
+
+  const exitSandboxSave = useCallback(() => {
+    if (!isSandboxSaveActiveRef.current) return;
+    const restored = legitSaveBackupRef.current;
+    legitSaveBackupRef.current = null;
+    isSandboxSaveActiveRef.current = false;
+    setIsSandboxSaveActive(false);
+    isCurrentRunTestModeRef.current = false;
+    setIsCurrentRunTestMode(false);
+    setAdminFlags(createDefaultAdminFlags());
+    setAdminOverrides(createDefaultAdminStatOverrides());
+    setAdminOverlays(createDefaultAdminDebugOverlays());
+    if (restored) {
+      saveRef.current = restored;
+      setSave(restored);
+    }
+  }, []);
+
   // Hydrate authenticated user bundle (profile, account meta, cloud save, onboarding / migration prompts)
   const hydrateAuthenticatedUser = useCallback(async (user: User) => {
     setFirebaseUser(user);
 
     if (!user.emailVerified) {
+      clearAdminSession();
+      setIsAdminVerified(false);
+      setAdminPanelOpen(false);
       setProfile(null);
       setAccountMeta(null);
       setAuthModalStep('verifyEmail');
@@ -327,6 +416,14 @@ export default function App() {
       setAuthLoading(false);
       return;
     }
+
+    // Independently verify owner-only administrative privileges on the server via Firebase ID token
+    void verifyOwnerAdminSession(user).then((verified) => {
+      if (firebaseUserRef.current?.uid === user.uid) {
+        setIsAdminVerified(verified);
+        if (!verified) setAdminPanelOpen(false);
+      }
+    });
 
     try {
       const bundle = await loadAccountBundle(user);
@@ -388,6 +485,19 @@ export default function App() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       if (!user) {
+        clearAdminSession();
+        setIsAdminVerified(false);
+        setAdminPanelOpen(false);
+        legitSaveBackupRef.current = null;
+        isSandboxSaveActiveRef.current = false;
+        setIsSandboxSaveActive(false);
+        isCurrentRunTestModeRef.current = false;
+        setIsCurrentRunTestMode(false);
+        setAdminFlags(createDefaultAdminFlags());
+        setAdminOverrides(createDefaultAdminStatOverrides());
+        setAdminOverlays(createDefaultAdminDebugOverlays());
+        setAdminAuditEntries([]);
+        setAdminTaintedRunCount(0);
         setFirebaseUser(null);
         setProfile(null);
         setAccountMeta(null);
@@ -979,7 +1089,15 @@ export default function App() {
         showRecordBanner(payload, 4400);
       },
       onRunEnded: (summary) => {
-        setRunSummary(summary);
+        const runId = summary.runId || currentRunIdRef.current || generateRunId();
+        const runIsTestMode = Boolean(
+          summary.isTestMode || isCurrentRunTestModeRef.current || isSandboxSaveActiveRef.current
+        );
+        const effectiveSummary: RunSummarySnapshot = runIsTestMode
+          ? { ...summary, runId, isTestMode: true, isNewFloorRecord: false }
+          : { ...summary, runId };
+
+        setRunSummary(effectiveSummary);
         setActiveModal(null);
         setLevelUpOffer(null);
         setActiveEvent(null);
@@ -988,7 +1106,11 @@ export default function App() {
         document.body.dataset.state = 'gameover';
         setGameState('gameover');
 
-        const runId = `run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+        if (runIsTestMode) {
+          // Test runs are strictly isolated: never alter legitimate records, cloud runs, or global rankings
+          return;
+        }
+
         const record: RunRecord = {
           id: runId,
           date: new Date().toISOString(),
@@ -1007,7 +1129,6 @@ export default function App() {
         const runHighestHit = Math.max(0, Math.floor(summary.highestSingleHit ?? 0));
         const runDamageTaken = Math.max(0, Math.floor(summary.damageTakenTotal ?? 0));
         const runNoDamageFloor10 = Boolean(summary.noDamageFloor10);
-        const runIsTestMode = Boolean(summary.isTestMode);
 
         let updatedSaveForRanking: SaveData = saveRef.current;
 
@@ -1120,6 +1241,28 @@ export default function App() {
 
   const launchRunNow = useCallback(
     (overrideClass?: ClassId, isTestMode = false) => {
+      const effectiveTestMode = Boolean(
+        isTestMode || isSandboxSaveActiveRef.current || adminFlagsRef.current.unlockAllClassesTemp
+      );
+      const runId = generateRunId();
+      currentRunIdRef.current = runId;
+      isCurrentRunTestModeRef.current = effectiveTestMode;
+      setIsCurrentRunTestMode(effectiveTestMode);
+
+      if (effectiveTestMode) {
+        enterSandboxSave();
+        if (isAdminVerifiedRef.current && firebaseUserRef.current) {
+          void taintRunOnServer(firebaseUserRef.current, runId, 'started_in_test_mode');
+        }
+      }
+
+      // Sync Admin Panel toggles with fresh run state (preserving unlockAllClassesTemp & debug overlays)
+      setAdminFlags((prev) => ({
+        ...createDefaultAdminFlags(),
+        unlockAllClassesTemp: prev.unlockAllClassesTemp,
+      }));
+      setAdminOverrides(createDefaultAdminStatOverrides());
+
       const cls = overrideClass ?? saveRef.current.selectedClass;
       if (overrideClass && overrideClass !== saveRef.current.selectedClass) {
         updateSave((prev) => ({ ...prev, selectedClass: overrideClass }), 'debounced');
@@ -1139,9 +1282,17 @@ export default function App() {
       lootDiscoveryRef.current = loadLootDiscoveryState();
       document.body.dataset.state = 'playing';
       setGameState('playing');
-      phaserBridge.getController()?.startNewRun(cls, saveRef.current, { isTestMode });
+      phaserBridge
+        .getController()
+        ?.startNewRun(cls, saveRef.current, { isTestMode: effectiveTestMode, runId });
     },
-    [clearLootNotifications, dismissNarrativeOverlay, dismissRecordBanner, updateSave]
+    [
+      clearLootNotifications,
+      dismissNarrativeOverlay,
+      dismissRecordBanner,
+      enterSandboxSave,
+      updateSave,
+    ]
   );
 
   const startRun = useCallback(
@@ -1288,6 +1439,13 @@ export default function App() {
         target instanceof HTMLTextAreaElement ||
         (target instanceof HTMLElement && target.isContentEditable);
 
+      // Owner-only Admin Panel toggle (F8) — completely inert unless server verified owner session
+      if (e.code === 'F8' && isAdminVerifiedRef.current) {
+        e.preventDefault();
+        setAdminPanelOpen((prev) => !prev);
+        return;
+      }
+
       if (e.code === 'KeyM' && st === 'playing' && !modal && !isTextInput) {
         toggleMute();
         return;
@@ -1382,6 +1540,9 @@ export default function App() {
     if (next) {
       audioEngine.playLevelUp('mythic');
       updateSave(() => next, 'immediate');
+      if (isSandboxSaveActiveRef.current || isCurrentRunTestModeRef.current) {
+        return;
+      }
       const user = firebaseUserRef.current;
       const prof = profileRef.current;
       if (user && user.emailVerified && prof && prof.publicProfile) {
@@ -1448,6 +1609,13 @@ export default function App() {
   );
 
   const handleResetSave = useCallback(() => {
+    if (isSandboxSaveActiveRef.current) {
+      const fresh = createDefaultSave();
+      saveRef.current = fresh;
+      setSave(fresh);
+      setActiveModal(null);
+      return;
+    }
     const user = firebaseUserRef.current;
     const prof = profileRef.current;
     if (user && user.emailVerified && prof) {
@@ -1472,7 +1640,10 @@ export default function App() {
   const handleRedeemCode = useCallback(
     async (rawCode: string): Promise<RedeemCodeResult> => {
       const user = firebaseUserRef.current;
-      const uid = user && user.emailVerified && profileRef.current ? user.uid : null;
+      const uid =
+        !isSandboxSaveActiveRef.current && user && user.emailVerified && profileRef.current
+          ? user.uid
+          : null;
       const result = await redeemSecretCodeSecure({
         rawCode,
         save: saveRef.current,
@@ -1511,6 +1682,252 @@ export default function App() {
     setActiveModal('auth');
   }, []);
 
+  // ============================================================================
+  // OWNER-ONLY ADMIN & DEVELOPER TOOLS HANDLERS
+  // ============================================================================
+  const handleAdminRunAction = useCallback(
+    (category: string, action: string, summary: string, fn: () => void) => {
+      if (!isAdminVerifiedRef.current) return;
+      enterSandboxSave();
+      isCurrentRunTestModeRef.current = true;
+      setIsCurrentRunTestMode(true);
+      phaserBridge.getController()?.adminMarkTestMode?.();
+      fn();
+      const user = firebaseUserRef.current;
+      if (user) {
+        void recordAdminAuditAction(user, {
+          category,
+          action,
+          summary,
+          runId: currentRunIdRef.current || undefined,
+        }).then((entry) => {
+          if (entry) {
+            setAdminAuditEntries((prev) => [entry, ...prev].slice(0, 80));
+          }
+        });
+      }
+    },
+    [enterSandboxSave]
+  );
+
+  const handleAdminUpdateFlags = useCallback(
+    (partial: Partial<AdminGameplayFlags>, summary: string) => {
+      handleAdminRunAction('gameplay', 'update_flags', summary, () => {
+        setAdminFlags((prev) => ({ ...prev, ...partial }));
+        phaserBridge.getController()?.adminSetFlags?.(partial);
+      });
+    },
+    [handleAdminRunAction]
+  );
+
+  const handleAdminUpdateOverrides = useCallback(
+    (partial: Partial<AdminStatOverrides>, summary: string) => {
+      handleAdminRunAction('character', 'update_stat_overrides', summary, () => {
+        setAdminOverrides((prev) => ({ ...prev, ...partial }));
+        phaserBridge.getController()?.adminSetStatOverrides?.(partial);
+      });
+    },
+    [handleAdminRunAction]
+  );
+
+  const handleAdminResetOverrides = useCallback(() => {
+    handleAdminRunAction('character', 'reset_stat_overrides', 'Restaurar atributos originais', () => {
+      const fresh = createDefaultAdminStatOverrides();
+      setAdminOverrides(fresh);
+      phaserBridge.getController()?.adminResetStatOverrides?.();
+    });
+  }, [handleAdminRunAction]);
+
+  const handleAdminUpdateOverlays = useCallback(
+    (partial: Partial<AdminDebugOverlays>) => {
+      const summary = Object.entries(partial)
+        .map(([k, v]) => `${k}=${v ? 'ON' : 'OFF'}`)
+        .join(', ');
+      handleAdminRunAction('diagnostics', 'toggle_overlay', `Debug visual: ${summary}`, () => {
+        setAdminOverlays((prev) => ({ ...prev, ...partial }));
+        phaserBridge.getController()?.adminSetDebugOverlays?.(partial);
+      });
+    },
+    [handleAdminRunAction]
+  );
+
+  const handleAdminToggleUnlockAllClasses = useCallback(
+    (next: boolean) => {
+      handleAdminRunAction(
+        'skills',
+        'unlock_all_classes_temp',
+        `Desbloquear todas as classes (Teste): ${next ? 'ON' : 'OFF'}`,
+        () => {
+          setAdminFlags((prev) => ({ ...prev, unlockAllClassesTemp: next }));
+        }
+      );
+    },
+    [handleAdminRunAction]
+  );
+
+  const handleAdminChangeLootFilter = useCallback(
+    (mode: import('./game/types').LootFilterMode) => {
+      handleAdminRunAction('equipment', 'loot_filter_mode', `Filtro de coleta: ${mode}`, () => {
+        updateSave((prev) => ({ ...prev, settings: { ...prev.settings, lootFilterMode: mode } }), 'none');
+      });
+    },
+    [handleAdminRunAction, updateSave]
+  );
+
+  const handleAdminAddSandboxCrystals = useCallback(
+    (delta: number) => {
+      handleAdminRunAction(
+        'economy',
+        'sandbox_crystals',
+        `Cristais (Sandbox) ${delta >= 0 ? '+' : ''}${delta}`,
+        () => {
+          updateSave(
+            (prev) => ({
+              ...prev,
+              crystals: Math.max(0, prev.crystals + delta),
+            }),
+            'none'
+          );
+        }
+      );
+    },
+    [handleAdminRunAction, updateSave]
+  );
+
+  const handleAdminPlayCinematic = useCallback(
+    (id: CinematicDef['id']) => {
+      handleAdminRunAction('story', 'play_cinematic', `Reproduzir cutscene: ${id}`, () => {
+        if (gameStateRef.current === 'playing') {
+          phaserBridge.getController()?.setPaused(true);
+          setCinematicReturnContext('resumePlay');
+        } else {
+          setCinematicReturnContext('archive');
+        }
+        setChapterTransition(null);
+        setActiveCinematic(id);
+      });
+    },
+    [handleAdminRunAction]
+  );
+
+  const handleAdminTriggerChapterTransition = useCallback(
+    (chapterIndex: number, isFirstDiscovery: boolean) => {
+      const ch = CHAPTERS[chapterIndex] ?? CHAPTERS[0];
+      handleAdminRunAction(
+        'story',
+        'chapter_transition',
+        `Transição ${ch.roman} (${isFirstDiscovery ? '1ª descoberta' : 'padrão'})`,
+        () => {
+          setChapterTransition({
+            chapterIndex: ch.index,
+            floor: ch.floorRange[0],
+            isFirstDiscovery,
+          });
+          audioEngine.playChapterTransition(ch.index);
+        }
+      );
+    },
+    [handleAdminRunAction]
+  );
+
+  const handleAdminPlayBossDialogue = useCallback(
+    (bossId: string, stage: 'intro' | 'midPhase' | 'defeat') => {
+      const boss = BOSSES.find((b) => b.id === bossId) ?? BOSSES[0];
+      const dialogue = getBossDialogue(boss.id);
+      if (!dialogue) return;
+      handleAdminRunAction(
+        'story',
+        'boss_dialogue',
+        `Diálogo de ${boss.name} (${stage})`,
+        () => {
+          showNarrativeOverlay(
+            {
+              kind: 'boss_dialogue',
+              speaker: boss.name,
+              text: dialogue[stage],
+              accentColor: boss.accentColor,
+            },
+            5500
+          );
+        }
+      );
+    },
+    [handleAdminRunAction, showNarrativeOverlay]
+  );
+
+  const handleAdminUnlockFragment = useCallback(
+    (fragmentId: string | 'all') => {
+      handleAdminRunAction(
+        'story',
+        'unlock_fragment',
+        fragmentId === 'all'
+          ? `Desbloquear todos os ${MEMORY_FRAGMENTS.length} fragmentos (Sandbox)`
+          : `Desbloquear fragmento ${fragmentId} (Sandbox)`,
+        () => {
+          updateSave((prev) => {
+            const nextIds =
+              fragmentId === 'all'
+                ? MEMORY_FRAGMENTS.map((f) => f.id)
+                : prev.narrative.collectedFragments.includes(fragmentId)
+                  ? prev.narrative.collectedFragments
+                  : [...prev.narrative.collectedFragments, fragmentId];
+            return {
+              ...prev,
+              narrative: { ...prev.narrative, collectedFragments: nextIds },
+            };
+          }, 'none');
+          audioEngine.playMemoryFragment();
+        }
+      );
+    },
+    [handleAdminRunAction, updateSave]
+  );
+
+  const handleAdminSimulateNewPlayer = useCallback(() => {
+    handleAdminRunAction(
+      'story',
+      'simulate_new_player',
+      'Simular experiência de novo jogador (Sandbox)',
+      () => {
+        updateSave((prev) => ({ ...prev, narrative: createDefaultNarrativeProgress() }), 'none');
+        if (gameStateRef.current === 'playing') {
+          phaserBridge.getController()?.setPaused(true);
+          setCinematicReturnContext('resumePlay');
+        } else {
+          setCinematicReturnContext('archive');
+        }
+        setActiveCinematic('intro');
+      }
+    );
+  }, [handleAdminRunAction, updateSave]);
+
+  const handleAdminResetSandboxNarrative = useCallback(() => {
+    handleAdminRunAction(
+      'story',
+      'reset_sandbox_narrative',
+      'Resetar progresso narrativo no Sandbox',
+      () => {
+        updateSave((prev) => ({ ...prev, narrative: createDefaultNarrativeProgress() }), 'none');
+      }
+    );
+  }, [handleAdminRunAction, updateSave]);
+
+  const handleAdminRefreshAudit = useCallback(() => {
+    const user = firebaseUserRef.current;
+    if (!isAdminVerifiedRef.current || !user) return;
+    void fetchAdminAuditLog(user, 80).then((res) => {
+      if (res) {
+        setAdminAuditEntries(res.entries);
+        setAdminTaintedRunCount(res.taintedRunCount);
+      }
+    });
+  }, []);
+
+  const toggleAdminPanel = useCallback(() => {
+    if (!isAdminVerifiedRef.current) return;
+    setAdminPanelOpen((prev) => !prev);
+  }, []);
+
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#0b0a0e]">
       {/* Isolated Phaser 3 WebGL + Arcade Physics Engine */}
@@ -1533,6 +1950,10 @@ export default function App() {
           onOpenRedeemCode={() => setActiveModal('redeemCode')}
           onOpenSettings={() => setActiveModal('settings')}
           hasModalOpen={activeModal !== null || activeCinematic !== null}
+          isAdminVerified={isAdminVerified}
+          isAdminPanelOpen={adminPanelOpen}
+          isTestSandboxActive={isSandboxSaveActive}
+          onToggleAdminPanel={toggleAdminPanel}
         />
       )}
 
@@ -1552,11 +1973,31 @@ export default function App() {
           onToggleMute={toggleMute}
           onOpenSettings={openSettingsInGame}
           onOpenPause={openPause}
+          isAdminVerified={isAdminVerified}
+          isAdminPanelOpen={adminPanelOpen}
+          onToggleAdminPanel={toggleAdminPanel}
         />
       )}
 
+      {/* Narrative Ribbon preview when triggered from Title Screen via Owner Admin Story tab */}
+      {gameState === 'title' && isAdminVerified && narrativeOverlay && (
+        <button
+          type="button"
+          onClick={dismissNarrativeOverlay}
+          className="fixed bottom-5 left-5 z-[65] max-w-md text-left bg-[#120d1c]/96 border border-[#c99a45]/60 px-4 py-3 shadow-2xl cursor-pointer"
+        >
+          <div
+            className="font-display text-[10px] font-bold uppercase tracking-[0.18em]"
+            style={{ color: narrativeOverlay.accentColor ?? '#f7de9c' }}
+          >
+            ◆ {narrativeOverlay.speaker} (Prévia Admin)
+          </div>
+          <p className="mt-1 text-xs text-[#f5efe2] italic leading-snug">“{narrativeOverlay.text}”</p>
+        </button>
+      )}
+
       {/* Non-blocking Atmospheric Chapter Transition Overlay */}
-      {gameState === 'playing' && chapterTransition && !activeCinematic && (
+      {(gameState === 'playing' || isAdminVerified) && chapterTransition && !activeCinematic && (
         <ChapterTransitionOverlay
           chapterIndex={chapterTransition.chapterIndex}
           floor={chapterTransition.floor}
@@ -1570,6 +2011,7 @@ export default function App() {
         <ClassSelectModal
           selectedClass={save.selectedClass}
           unlockedSecretClasses={save.unlockedSecretClasses}
+          adminUnlockAllClasses={isAdminVerified && adminFlags.unlockAllClassesTemp}
           onSelectClass={(id) => updateSave((prev) => ({ ...prev, selectedClass: id }), 'debounced')}
           onStartWithClass={(id) => startRun(id)}
           onClose={() => setActiveModal(null)}
@@ -1745,6 +2187,39 @@ export default function App() {
         <CinematicSequence
           cinematicId={activeCinematic}
           onComplete={handleCinematicComplete}
+        />
+      )}
+
+      {/* Exclusive Owner-Only Floating Admin & Developer Tools Panel */}
+      {isAdminVerified && adminPanelOpen && (
+        <AdminPanel
+          inRun={gameState === 'playing' || gameState === 'paused'}
+          isTestModeActive={isCurrentRunTestMode || Boolean(hud?.isTestMode)}
+          isSandboxSaveActive={isSandboxSaveActive}
+          hud={hud}
+          save={save}
+          flags={adminFlags}
+          overrides={adminOverrides}
+          overlays={adminOverlays}
+          auditEntries={adminAuditEntries}
+          taintedRunCount={adminTaintedRunCount}
+          onClose={() => setAdminPanelOpen(false)}
+          onExitSandboxSave={exitSandboxSave}
+          onUpdateFlags={handleAdminUpdateFlags}
+          onUpdateOverrides={handleAdminUpdateOverrides}
+          onResetOverrides={handleAdminResetOverrides}
+          onUpdateOverlays={handleAdminUpdateOverlays}
+          onToggleUnlockAllClasses={handleAdminToggleUnlockAllClasses}
+          onChangeLootFilter={handleAdminChangeLootFilter}
+          onAddSandboxCrystals={handleAdminAddSandboxCrystals}
+          onPlayCinematic={handleAdminPlayCinematic}
+          onTriggerChapterTransition={handleAdminTriggerChapterTransition}
+          onPlayBossDialogue={handleAdminPlayBossDialogue}
+          onUnlockFragment={handleAdminUnlockFragment}
+          onSimulateNewPlayer={handleAdminSimulateNewPlayer}
+          onResetSandboxNarrative={handleAdminResetSandboxNarrative}
+          onRefreshAudit={handleAdminRefreshAudit}
+          onRunAction={handleAdminRunAction}
         />
       )}
     </div>

@@ -226,9 +226,13 @@ export function RedeemCodeModal({
                             sk.type === 'passive' ? 'sm:col-span-2' : ''
                           }`}
                         >
-                          <span className="mt-0.5 shrink-0" style={{ color: sk.color }}>
-                            <SkillIcon skillId={sid} className="w-4 h-4" />
-                          </span>
+                          <SkillIcon
+                            skillId={sid}
+                            framed
+                            level={1}
+                            rarity="legendary"
+                            className="w-9 h-9 mt-0.5"
+                          />
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5">
                               <span
